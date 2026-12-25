@@ -1,0 +1,1557 @@
+/* ==========================================================================
+   ykx-chess · 应用主逻辑
+   页面：首页 / 对局 / 残局训练 / AI 算法说明 / AI 测试台 / 设置 / 账号
+   依赖（经典脚本，按 index.html 顺序加载）：
+     icons.js（window.ICONS）、content.js（window.AIINFO_MD）、
+     engine.js（window.ChessEngine）、engine-src.js（Worker 源码字符串）、
+     store.js（window.Store）、engine-client.js（window.EngineClient）、
+     ui.js（window.UI）
+   引擎计算走 Web Worker（EngineClient），合法走法等轻量判断走主线程。
+   ========================================================================== */
+(function () {
+  "use strict";
+
+  var E = window.ChessEngine;
+  var EC = window.EngineClient;
+  var Store = window.Store;
+  var UI = window.UI;
+  if (!E || !EC || !Store || !UI) { return; }
+
+  var esc = UI.esc;
+  var icon = UI.icon;
+  var INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+  var ROUTES = [
+    { id: "home", label: "首页", ico: "house" },
+    { id: "game", label: "对局", ico: "swords" },
+    { id: "endgame", label: "残局训练", ico: "target" },
+    { id: "aiinfo", label: "AI 算法说明", ico: "brain" },
+    { id: "aitest", label: "AI 测试台", ico: "flask-conical" },
+    { id: "settings", label: "设置", ico: "settings" },
+    { id: "account", label: "账号", ico: "user-round" }
+  ];
+
+  var S = {
+    route: "home",
+    gameSeq: 0,
+    game: null,
+    setup: {
+      mode: "pve",
+      side: "white",
+      difficulty: Store.settings.difficulty,
+      timeMinutes: Store.settings.timeMinutes
+    },
+    aitest: { fen: INITIAL_FEN, depth: 4, timeMs: 1000, busy: false, stopSelfPlay: false },
+    audioCtx: null
+  };
+
+  /* ================= 通用小工具 ================= */
+
+  function el(id) { return document.getElementById(id); }
+  function other(side) { return side === "white" ? "black" : "white"; }
+  function sideLabel(side) { return side === "white" ? "白方" : "黑方"; }
+  function settings() { return Store.settings; }
+  function difficultyList() { return E.difficultyConfigs(); }
+  function difficultyLabel(i) {
+    var list = difficultyList();
+    var d = list[Math.max(0, Math.min(list.length - 1, i | 0))];
+    return d ? d.label : "普通";
+  }
+  function coordOf(move) {
+    return E.FILES[move.fc] + E.RANKS[move.fr] + E.FILES[move.mv.c] + E.RANKS[move.mv.r];
+  }
+  function isHumanTurn(g) {
+    if (!g || g.result) { return false; }
+    if (g.mode === "pvp") { return true; }
+    return g.states[g.states.length - 1].turn === g.playerSide;
+  }
+  function currentState(g) { return g.states[g.states.length - 1]; }
+  function viewState(g) {
+    if (g.viewPly === null || g.viewPly === undefined) { return currentState(g); }
+    return g.states[Math.max(0, Math.min(g.states.length - 1, g.viewPly))];
+  }
+  function hydrate() { UI.hydrate(document.body); }
+
+  function beep(freq, ms) {
+    if (!settings().soundEnabled) { return; }
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) { return; }
+      if (!S.audioCtx) { S.audioCtx = new AC(); }
+      var ctx = S.audioCtx;
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      osc.frequency.value = freq || 520;
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + (ms || 90) / 1000);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(); osc.stop(ctx.currentTime + (ms || 90) / 1000);
+    } catch (e) { /* 音效失败不影响对局 */ }
+  }
+
+  /* ================= 终局判定 ================= */
+
+  function insufficientMaterial(board) {
+    var pieces = [];
+    for (var r = 0; r < 8; r++) {
+      for (var c = 0; c < 8; c++) {
+        var p = board[r][c];
+        if (p && p.toUpperCase() !== "K") { pieces.push(p); }
+      }
+    }
+    if (pieces.length === 0) { return true; }
+    if (pieces.length === 1 && "BN".indexOf(pieces[0].toUpperCase()) >= 0) { return true; }
+    return false;
+  }
+
+  function statusOf(g) {
+    var st = currentState(g);
+    var legal = E.legalMoves(st);
+    if (legal.length === 0) {
+      if (E.quickInCheck(st.board, st.turn)) {
+        return { over: true, result: st.turn === "white" ? "0-1" : "1-0", reason: "将杀" };
+      }
+      return { over: true, result: "1/2-1/2", reason: "逼和" };
+    }
+    if (insufficientMaterial(st.board)) {
+      return { over: true, result: "1/2-1/2", reason: "子力不足判和" };
+    }
+    if ((st.halfmoveClock || 0) >= 100) {
+      return { over: true, result: "1/2-1/2", reason: "50 步规则判和" };
+    }
+    var key = E.positionKey(st);
+    var count = 0;
+    g.states.forEach(function (s) { if (E.positionKey(s) === key) { count++; } });
+    if (count >= 3) {
+      return { over: true, result: "1/2-1/2", reason: "三次重复局面判和" };
+    }
+    return { over: false };
+  }
+
+  /* ================= 对局生命周期 ================= */
+
+  function newGame(opts) {
+    var o = opts || {};
+    stopClock();
+    var mode = o.mode || S.setup.mode;
+    var playerSide = o.side || S.setup.side;
+    if (playerSide === "random") { playerSide = Math.random() < 0.5 ? "white" : "black"; }
+    if (mode === "endgame") { playerSide = "white"; }
+    var startState = o.fen ? E.stateFromFEN(o.fen) : E.initialState();
+    if (!startState) { UI.toast("FEN 无法识别，已使用初始局面"); startState = E.initialState(); }
+    var minutes = o.timeMinutes !== undefined ? o.timeMinutes : S.setup.timeMinutes;
+    S.game = {
+      id: ++S.gameSeq,
+      mode: mode,
+      playerSide: playerSide,
+      difficulty: o.difficulty !== undefined ? o.difficulty : S.setup.difficulty,
+      timeMinutes: minutes,
+      endgameType: o.endgameType || null,
+      startFen: o.fen || null,
+      states: [startState],
+      records: [],
+      result: null,
+      reason: "",
+      selected: null,
+      targets: [],
+      hint: null,
+      viewPly: null,
+      aiBusy: false,
+      saved: false,
+      analysis: null,
+      note: "",
+      clocks: minutes > 0 ? { white: minutes * 60, black: minutes * 60 } : null,
+      lastTick: null,
+      timerId: null,
+      startedAt: Date.now()
+    };
+    Store.setSetting("difficulty", S.game.difficulty, true);
+    Store.setSetting("timeMinutes", minutes, true);
+    renderGame();
+    startClock();
+    maybeAiMove();
+  }
+
+  function finishGame(result, reason) {
+    var g = S.game;
+    if (!g || g.result) { return; }
+    g.result = result;
+    g.reason = reason || "";
+    g.selected = null;
+    g.targets = [];
+    stopClock();
+    beep(result === "1/2-1/2" ? 440 : 660, 160);
+    if (!g.saved && g.records.length > 0) {
+      g.saved = true;
+      var pgn = buildPgnText(g);
+      Store.addGame({
+        mode: g.mode,
+        difficulty: g.difficulty,
+        playerSide: g.playerSide,
+        result: result,
+        reason: g.reason,
+        moves: g.records.length,
+        opening: E.detectOpening(g.records),
+        pgn: pgn,
+        fen: E.fenFromState(currentState(g))
+      });
+      var eloInfo = Store.applyResult(result, g.mode === "endgame" ? "pve" : g.mode, g.difficulty, g.playerSide);
+      if (eloInfo) {
+        g.note = "本地 ELO " + (eloInfo.delta >= 0 ? "+" : "") + eloInfo.delta + " → " + eloInfo.elo;
+      }
+    }
+    renderGame();
+  }
+
+  function buildPgnText(g) {
+    var user = Store.currentUser();
+    var playerName = user ? user.nickname : "Player";
+    var aiName = "ykx-chess AI (" + difficultyLabel(g.difficulty) + ")";
+    var white = g.mode === "pvp" ? "White" : (g.playerSide === "white" ? playerName : aiName);
+    var black = g.mode === "pvp" ? "Black" : (g.playerSide === "black" ? playerName : aiName);
+    return E.buildPGN(g.records, {
+      result: g.result || "*",
+      white: white,
+      black: black,
+      event: g.mode === "endgame" ? "ykx-chess Endgame Training" : "ykx-chess Game",
+      site: "ykx-chess Web",
+      fen: g.startFen || undefined
+    });
+  }
+
+  function applyRecord(move, fromAi, aiInfo) {
+    var g = S.game;
+    if (!g || g.result) { return; }
+    var st = currentState(g);
+    var san = E.sanForMove(st.board, move, true);
+    var next = E.applyMove(st, move);
+    g.records.push({
+      san: san,
+      move: move,
+      side: st.turn,
+      board: st.board,
+      coord: coordOf(move),
+      fromBook: !!(aiInfo && aiInfo.fromBook),
+      fromEndgame: !!(aiInfo && aiInfo.fromEndgame)
+    });
+    g.states.push(next);
+    g.selected = null;
+    g.targets = [];
+    g.hint = null;
+    g.viewPly = null;
+    g.analysis = null;
+    Store.recordHeat(E.fenFromState(next));
+    beep(move.mv.capture ? 380 : 520, 80);
+    var status = statusOf(g);
+    if (status.over) {
+      finishGame(status.result, status.reason);
+      return;
+    }
+    renderGame();
+    if (!fromAi) { maybeAiMove(); }
+  }
+
+  function maybeAiMove() {
+    var g = S.game;
+    if (!g || g.result || g.mode === "pvp" || g.aiBusy) { return; }
+    var st = currentState(g);
+    if (st.turn === g.playerSide) { return; }
+    g.aiBusy = true;
+    var gameId = g.id;
+    var plyAtStart = g.records.length;
+    setThinking(true, "AI 思考中 · " + difficultyLabel(g.difficulty));
+    renderBoardOnly();
+    EC.opponentMove({
+      board: st.board,
+      side: st.turn,
+      castling: st.castling,
+      enPassant: st.enPassant,
+      difficulty: g.difficulty,
+      moveHistory: g.records.map(function (r) {
+        return { from: { r: r.move.fr, c: r.move.fc }, to: { r: r.move.mv.r, c: r.move.mv.c } };
+      })
+    }).then(function (res) {
+      if (!S.game || S.game.id !== gameId) { return; }
+      S.game.aiBusy = false;
+      setThinking(false);
+      if (S.game.records.length !== plyAtStart || S.game.result) { renderGame(); return; }
+      if (res && res.move) {
+        if (res.fromBook) { S.game.note = "开局库走法"; }
+        else if (res.fromEndgame) { S.game.note = "残局知识走法"; }
+        else if (res.searchResult) {
+          S.game.note = "深度 " + (res.searchResult.depth || "-") +
+            " · 评分 " + E.formatEvalScore(res.searchResult.bestScore || 0);
+        }
+        applyRecord(res.move, true, res);
+      } else {
+        renderGame();
+      }
+    }).catch(function (err) {
+      if (!S.game || S.game.id !== gameId) { return; }
+      S.game.aiBusy = false;
+      setThinking(false);
+      UI.toast("AI 计算失败：" + err.message);
+      renderGame();
+    });
+  }
+
+  /* ================= 时钟 ================= */
+
+  function startClock() {
+    var g = S.game;
+    if (!g || !g.clocks || g.timerId) { return; }
+    g.lastTick = Date.now();
+    g.timerId = setInterval(function () {
+      if (!S.game || S.game.result || !S.game.clocks) { return; }
+      var now = Date.now();
+      var dt = (now - S.game.lastTick) / 1000;
+      S.game.lastTick = now;
+      if (S.game.records.length === 0 && S.game.mode !== "pvp") { return; }
+      var turn = currentState(S.game).turn;
+      S.game.clocks[turn] -= dt;
+      if (S.game.clocks[turn] <= 0) {
+        S.game.clocks[turn] = 0;
+        var winner = other(turn);
+        var onlyKing = insufficientMaterial(currentState(S.game).board);
+        finishGame(onlyKing ? "1/2-1/2" : (winner === "white" ? "1-0" : "0-1"),
+          sideLabel(turn) + "超时");
+        return;
+      }
+      renderStatusBar();
+    }, 250);
+  }
+
+  function stopClock() {
+    if (S.game && S.game.timerId) {
+      clearInterval(S.game.timerId);
+      S.game.timerId = null;
+    }
+  }
+
+  /* ================= 渲染：顶栏 / 菜单 / 路由 ================= */
+
+  function renderAcctChip() {
+    var chip = el("acctChip");
+    if (!chip) { return; }
+    var user = Store.currentUser();
+    if (user) {
+      chip.innerHTML = '<button class="user-pill" id="acctPill">' +
+        '<span class="avatar"><img src="' + esc(Store.avatarSrc(user.avatarIndex)) + '" alt="" /></span>' +
+        "<span>" + esc(user.nickname) + '</span><span class="elo">' + user.elo + "</span></button>";
+      el("acctPill").addEventListener("click", function () { go("account"); });
+    } else {
+      chip.innerHTML = '<button class="btn primary login-btn" id="acctLogin">' + icon("log-in") +
+        '<span class="txt">登录</span></button>';
+      el("acctLogin").addEventListener("click", function () { go("account"); });
+    }
+    hydrate();
+  }
+
+  function renderMenu() {
+    var nav = el("sideMenuNav");
+    nav.innerHTML = ROUTES.map(function (r) {
+      return '<button class="menu-item' + (S.route === r.id ? " active" : "") +
+        '" data-route="' + r.id + '">' + icon(r.ico) + "<span>" + esc(r.label) + "</span></button>";
+    }).join("");
+    var user = Store.currentUser();
+    el("sideMenuFoot").textContent = user
+      ? user.nickname + " · 本地 ELO " + user.elo
+      : "ykx-chess · 数据仅保存在本机";
+    hydrate();
+  }
+
+  function openMenu(open) {
+    el("sideMenu").hidden = !open;
+    el("menuOverlay").hidden = !open;
+    if (open) { renderMenu(); }
+  }
+
+  function go(route) {
+    S.route = route;
+    UI.qsa(".page").forEach(function (p) {
+      p.classList.toggle("active", p.getAttribute("data-page") === route);
+    });
+    openMenu(false);
+    if (route === "home") { renderHome(); }
+    if (route === "game") { renderGame(); }
+    if (route === "endgame") { renderEndgame(); }
+    if (route === "aiinfo") { renderAiInfo(); }
+    if (route === "aitest") { renderAiTest(); }
+    if (route === "settings") { renderSettings(); }
+    if (route === "account") { renderAccount(); }
+    renderAcctChip();
+    window.scrollTo(0, 0);
+  }
+
+  /* ================= 渲染：首页 ================= */
+
+  function renderHome() {
+    var user = Store.currentUser();
+    var lib = Store.gameLib;
+    el("homeHero").innerHTML =
+      '<div class="hero-art"><img src="' + esc(Store.pieceSrc(settings().pieceSet, "wN")) + '" alt="" /></div>' +
+      "<div><div class=\"hero-title\">ykx-chess</div>" +
+      '<p class="hero-desc">自研国际象棋引擎：人机对战、双人对战、残局训练、复盘分析与引擎测试台，全部在浏览器本地运行。</p>' +
+      '<div class="badges"><span class="badge green">引擎 Worker</span>' +
+      '<span class="badge blue">开局库</span><span class="badge accent">残局知识</span>' +
+      '<span class="badge purple">FEN / PGN</span></div></div>';
+    var cards = [
+      { route: "game", mode: "pve", ico: "cpu", title: "人机对战", tag: difficultyLabel(settings().difficulty), desc: "五档难度 AI，开局库与残局知识加持。" },
+      { route: "game", mode: "pvp", ico: "users", title: "双人对战", tag: "同屏", desc: "两个人轮流在同一块棋盘上走子。" },
+      { route: "endgame", ico: "target", title: "残局训练", tag: "KQK / KRK / KBBK", desc: "经典基础残局，引擎最优应招。" },
+      { route: "aitest", ico: "flask-conical", title: "AI 测试台", tag: "perft / FEN", desc: "装载局面、跑搜索、做引擎自测。" },
+      { route: "aiinfo", ico: "brain", title: "AI 算法说明", tag: "原理", desc: "搜索、评估、开局库与难度设计。" },
+      { route: "settings", ico: "palette", title: "外观与设置", tag: Store.pieceSetLabel(settings().pieceSet), desc: "棋盘材质、棋子套装、深色模式。" }
+    ];
+    el("homeCards").innerHTML = cards.map(function (c, i) {
+      return '<button class="entry-card" data-home-card="' + i + '">' +
+        '<span class="entry-top"><span class="entry-ico">' + icon(c.ico) + '</span>' +
+        '<span class="entry-tag">' + esc(c.tag) + "</span></span>" +
+        '<span class="entry-title">' + esc(c.title) + "</span>" +
+        '<span class="entry-desc">' + esc(c.desc) + "</span></button>";
+    }).join("");
+    UI.qsa("[data-home-card]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var c = cards[Number(btn.getAttribute("data-home-card"))];
+        if (c.mode) {
+          S.setup.mode = c.mode;
+          newGame({ mode: c.mode });
+        }
+        go(c.route);
+      });
+    });
+    var wins = lib.filter(function (g) {
+      return (g.playerSide === "white" && g.result === "1-0") ||
+             (g.playerSide === "black" && g.result === "0-1");
+    }).length;
+    el("homeStats").innerHTML = [
+      { k: "本地账号", v: user ? user.nickname : "未登录", d: user ? "ELO " + user.elo : "登录后记录战绩" },
+      { k: "已存对局", v: String(lib.length), d: "胜 " + wins + " 局（对局库）" },
+      { k: "开局热记录", v: String(Store.heatCount()), d: "局面访问计数" },
+      { k: "引擎模式", v: EC.mode === "worker" ? "Worker" : "主线程", d: "计算不阻塞界面" }
+    ].map(function (s) {
+      return '<div class="stat-card"><div class="k">' + esc(s.k) + '</div><div class="v">' +
+        esc(s.v) + '</div><div class="d">' + esc(s.d) + "</div></div>";
+    }).join("");
+    hydrate();
+  }
+
+  /* ================= 渲染：对局 ================= */
+
+  function renderSetup() {
+    var g = S.game;
+    var mode = g ? g.mode : S.setup.mode;
+    var side = g ? g.playerSide : S.setup.side;
+    var diff = g ? g.difficulty : S.setup.difficulty;
+    var minutes = g ? g.timeMinutes : S.setup.timeMinutes;
+    var diffItems = difficultyList().map(function (d) {
+      return { id: d.index, label: d.label, sub: "深度 " + d.depth };
+    });
+    el("setupPanel").innerHTML =
+      '<div class="setup-title">' +
+      (mode === "pvp" ? "双人对战" : mode === "endgame" ? "残局训练" : "人机对战") + "</div>" +
+      '<div class="setup-sub">选好模式、执子、难度与时限，点「开始新对局」生效。当前对局不会被打断。</div>' +
+      '<div class="setup-grid">' +
+      '<div><div class="field-label">模式</div>' + UI.chipRow("mode", [
+        { id: "pve", label: "人机对战" }, { id: "pvp", label: "双人对战" }
+      ], mode) + "</div>" +
+      '<div><div class="field-label">执子（人机）</div>' + UI.chipRow("side", [
+        { id: "white", label: "执白" }, { id: "black", label: "执黑" }, { id: "random", label: "随机" }
+      ], side) + "</div>" +
+      '<div><div class="field-label">AI 难度</div>' + UI.chipRow("difficulty", diffItems, diff) + "</div>" +
+      '<div><div class="field-label">时限</div>' + UI.chipRow("time", Store.TIME_OPTIONS, minutes) + "</div>" +
+      "</div>" +
+      '<div class="setup-foot"><button class="btn primary" id="startGameBtn">' + icon("play") +
+      "<span>开始新对局</span></button>" +
+      '<span class="dim">单文件版：<a href="ykx-chess.html">ykx-chess.html</a></span></div>';
+    UI.qsa("[data-chip]", el("setupPanel")).forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        var name = chip.getAttribute("data-chip");
+        var value = chip.getAttribute("data-value");
+        if (name === "mode") { S.setup.mode = value; }
+        if (name === "side") { S.setup.side = value; }
+        if (name === "difficulty") { S.setup.difficulty = Number(value); }
+        if (name === "time") { S.setup.timeMinutes = Number(value); }
+        renderSetup();
+      });
+    });
+    el("startGameBtn").addEventListener("click", function () {
+      newGame({ mode: S.setup.mode, side: S.setup.side, difficulty: S.setup.difficulty, timeMinutes: S.setup.timeMinutes });
+    });
+    hydrate();
+  }
+
+  function playerInfo(g, side) {
+    var user = Store.currentUser();
+    if (g.mode === "pvp") {
+      return { name: sideLabel(side), sub: "双人对战", avatar: Store.avatarSrc(side === "white" ? 9 : 0) };
+    }
+    if (side === g.playerSide) {
+      return {
+        name: user ? user.nickname : "你",
+        sub: sideLabel(side) + (user ? " · ELO " + user.elo : ""),
+        avatar: Store.avatarSrc(user ? user.avatarIndex : settings().avatarIndex)
+      };
+    }
+    return {
+      name: "ykx-chess AI",
+      sub: sideLabel(side) + " · " + difficultyLabel(g.difficulty),
+      avatar: Store.avatarSrc(0)
+    };
+  }
+
+  function renderStatusBar() {
+    var g = S.game;
+    if (!g) { return; }
+    var flip = boardFlipped(g);
+    var topSide = flip ? "white" : "black";
+    var botSide = other(topSide);
+    [["sbTop", topSide], ["sbBot", botSide]].forEach(function (pair) {
+      var info = playerInfo(g, pair[1]);
+      el(pair[0] + "Avatar").src = info.avatar;
+      el(pair[0] + "Name").textContent = info.name;
+      el(pair[0] + "Meta").textContent = info.sub;
+      var clock = el(pair[0] + "Clock");
+      clock.textContent = g.clocks ? UI.formatClock(g.clocks[pair[1]]) : "∞";
+      clock.classList.toggle("active", !g.result && currentState(g).turn === pair[1]);
+      clock.classList.toggle("low", !!(g.clocks && g.clocks[pair[1]] < 30));
+    });
+    var st = currentState(g);
+    el("sbTurn").innerHTML = g.result
+      ? esc(g.result + " · " + g.reason)
+      : '<span class="turn-dot' + (st.turn === "black" ? " black" : "") + '"></span>' +
+        sideLabel(st.turn) + "行棋" + (E.quickInCheck(st.board, st.turn) ? " · 将军" : "");
+    el("sbNote").textContent = g.viewPly !== null && g.viewPly !== undefined
+      ? "复盘查看第 " + g.viewPly + " 步（点「回到实况」继续）"
+      : (g.note || (g.records.length ? E.detectOpening(g.records) : "准备就绪"));
+  }
+
+  function setThinking(busy, text) {
+    var bar = el("thinkingBar");
+    if (!bar) { return; }
+    bar.classList.toggle("busy", !!busy);
+    bar.style.display = settings().showThinkingBar ? "" : "none";
+    el("thinkingText").textContent = busy ? (text || "AI 思考中") : "引擎待机";
+    el("thinkingMeta").textContent = busy ? (EC.mode === "worker" ? "Worker" : "主线程") : "—";
+    var fill = el("thinkingFill");
+    if (busy) {
+      var start = Date.now();
+      fill.style.width = "8%";
+      if (setThinking.timer) { clearInterval(setThinking.timer); }
+      setThinking.timer = setInterval(function () {
+        var pct = Math.min(92, 8 + (Date.now() - start) / 90);
+        fill.style.width = pct + "%";
+      }, 120);
+    } else {
+      if (setThinking.timer) { clearInterval(setThinking.timer); setThinking.timer = null; }
+      fill.style.width = "0%";
+    }
+  }
+
+  function boardFlipped(g) {
+    var flip = !!settings().boardFlip;
+    if (g && g.mode !== "pvp" && g.playerSide === "black") { flip = !flip; }
+    return flip;
+  }
+
+  function renderBoardOnly() {
+    var g = S.game;
+    if (!g) { return; }
+    var st = viewState(g);
+    var live = g.viewPly === null || g.viewPly === undefined;
+    var lastRec = live
+      ? g.records[g.records.length - 1]
+      : g.records[(g.viewPly || 1) - 1];
+    var checkSq = null;
+    if (E.quickInCheck(st.board, st.turn)) {
+      var king = st.turn === "white" ? "K" : "k";
+      for (var r = 0; r < 8; r++) {
+        for (var c = 0; c < 8; c++) {
+          if (st.board[r][c] === king) { checkSq = { r: r, c: c }; }
+        }
+      }
+    }
+    UI.paintBoard(el("board"), {
+      board: st.board,
+      pieceSet: settings().pieceSet,
+      flip: boardFlipped(g),
+      selected: live ? g.selected : null,
+      targets: live && settings().showLegalMoves ? g.targets : [],
+      last: lastRec ? { fr: lastRec.move.fr, fc: lastRec.move.fc, tr: lastRec.move.mv.r, tc: lastRec.move.mv.c } : null,
+      hintFrom: live && g.hint ? { r: g.hint.fr, c: g.hint.fc } : null,
+      hintTo: live && g.hint ? { r: g.hint.mv.r, c: g.hint.mv.c } : null,
+      check: checkSq,
+      draggable: live && isHumanTurn(g) && !g.aiBusy
+    });
+    var showCoords = settings().showCoords;
+    el("coordFiles").style.visibility = showCoords ? "" : "hidden";
+    el("coordRanks").style.visibility = showCoords ? "" : "hidden";
+    UI.paintCoords(el("coordFiles"), el("coordRanks"), boardFlipped(g));
+  }
+
+  function renderBanner() {
+    var g = S.game;
+    var banner = el("gameBanner");
+    if (!g || !g.result) { banner.hidden = true; banner.textContent = ""; return; }
+    var cls = "banner draw";
+    var text = "和棋 · " + g.reason + "（" + g.result + "）";
+    if (g.result !== "1/2-1/2") {
+      var winner = g.result === "1-0" ? "white" : "black";
+      text = sideLabel(winner) + "胜 · " + g.reason + "（" + g.result + "）";
+      if (g.mode !== "pvp") { cls = winner === g.playerSide ? "banner win" : "banner lose"; }
+      else { cls = "banner win"; }
+    }
+    banner.className = cls;
+    banner.textContent = text + (g.note ? " · " + g.note : "");
+    banner.hidden = false;
+  }
+
+  function renderActions() {
+    var g = S.game;
+    var live = g && (g.viewPly === null || g.viewPly === undefined);
+    var buttons = [
+      { id: "actNew", ico: "refresh-cw", label: "新对局" },
+      { id: "actUndo", ico: "undo-2", label: "悔棋", disabled: !g || g.records.length === 0 || g.aiBusy },
+      { id: "actHint", ico: "lightbulb", label: "提示", disabled: !g || !!g.result || g.aiBusy || !live },
+      { id: "actFlip", ico: "repeat-2", label: "翻转" },
+      { id: "actDraw", ico: "message-circle", label: "求和", disabled: !g || !!g.result },
+      { id: "actResign", ico: "flag", label: "认输", disabled: !g || !!g.result, cls: "danger" },
+      { id: "actPgn", ico: "download", label: "导出 PGN", disabled: !g || g.records.length === 0 },
+      { id: "actFen", ico: "copy", label: "复制 FEN", disabled: !g }
+    ];
+    if (g && !live) {
+      buttons.unshift({ id: "actLive", ico: "play", label: "回到实况", cls: "primary" });
+    }
+    el("boardActions").innerHTML = buttons.map(function (b) {
+      return '<button class="btn ' + (b.cls || "") + '" id="' + b.id + '"' +
+        (b.disabled ? " disabled" : "") + ">" + icon(b.ico) + "<span>" + esc(b.label) + "</span></button>";
+    }).join("");
+    hydrate();
+    function on(id, fn) { var n = el(id); if (n) { n.addEventListener("click", fn); } }
+    on("actLive", function () { g.viewPly = null; renderGame(); });
+    on("actNew", function () {
+      newGame({ mode: S.setup.mode, side: S.setup.side, difficulty: S.setup.difficulty, timeMinutes: S.setup.timeMinutes });
+    });
+    on("actUndo", undoMove);
+    on("actHint", requestHint);
+    on("actFlip", function () {
+      Store.setSetting("boardFlip", !settings().boardFlip, true);
+      renderGame();
+    });
+    on("actDraw", offerDraw);
+    on("actResign", resignGame);
+    on("actPgn", function () {
+      UI.download("ykx-chess-game.pgn", buildPgnText(g));
+      UI.toast("PGN 已导出");
+    });
+    on("actFen", function () { UI.copyText(E.fenFromState(viewState(g)), "FEN 已复制"); });
+  }
+
+  function renderGame() {
+    if (!S.game) {
+      newGame({ mode: S.setup.mode, side: S.setup.side, difficulty: S.setup.difficulty, timeMinutes: S.setup.timeMinutes });
+      return;
+    }
+    renderSetup();
+    renderStatusBar();
+    setThinking(S.game.aiBusy, S.game.aiBusy ? "AI 思考中" : null);
+    renderBoardOnly();
+    renderActions();
+    renderBanner();
+    renderTabs();
+    hydrate();
+  }
+
+  /* ================= 渲染：右侧标签页 ================= */
+
+  function dimRow(label, item) {
+    var pct = item ? item.whitePercent : 50;
+    var val = item ? item.whiteDisplay : "+0.0";
+    var pos = pct >= 50;
+    var left = pos ? 50 : pct;
+    var width = Math.abs(pct - 50);
+    return '<div class="dim-row"><span>' + esc(label) + '</span>' +
+      '<span class="dim-track"><span class="mid"></span><span class="bar ' + (pos ? "pos" : "neg") +
+      '" style="left:' + left + "%;width:" + width + '%"></span></span>' +
+      '<span class="dim-val">' + esc(val) + "</span></div>";
+  }
+
+  function renderTabs() {
+    var g = S.game;
+    if (!g) { return; }
+    var st = viewState(g);
+    var report = E.report(st);
+    el("tab-situation").innerHTML =
+      UI.panelTitle("局面评估", "gauge") +
+      '<div class="eval-bar"><div class="white" style="width:' + report.bar.whitePercent + '%"></div></div>' +
+      '<div class="eval-row"><span>白方 ' + report.bar.whitePercent.toFixed(0) + '%</span>' +
+      "<span>" + esc(report.verdict.text) + " · " + esc(report.scoreDisplay) + "</span>" +
+      "<span>黑方 " + report.bar.blackPercent.toFixed(0) + "%</span></div>" +
+      dimRow("子力", report.items.material) +
+      dimRow("位置", report.items.position) +
+      dimRow("兵结构", report.items.pawnStructure) +
+      dimRow("王安全", report.items.kingSafety) +
+      dimRow("主动权", report.items.initiative) +
+      UI.kv("开局", esc(g.records.length ? E.detectOpening(g.records) : "—")) +
+      UI.kv("步数", String(g.records.length)) +
+      UI.kv("FEN", '<span class="mono">' + esc(E.fenFromState(st)) + "</span>");
+
+    if (g.records.length === 0) {
+      el("tab-moves").innerHTML = UI.empty("还没有走子，点击棋子开始。", "list-ordered");
+    } else {
+      var rows = "";
+      for (var i = 0; i < g.records.length; i += 2) {
+        rows += '<span class="idx">' + (i / 2 + 1) + ".</span>" +
+          moveCell(g, i) + moveCell(g, i + 1);
+      }
+      el("tab-moves").innerHTML = '<div class="move-list">' + rows + "</div>" +
+        '<p class="dim" style="margin-top:8px">点击任意一步可回看该局面。</p>';
+      UI.qsa("[data-ply]", el("tab-moves")).forEach(function (node) {
+        node.addEventListener("click", function () {
+          g.viewPly = Number(node.getAttribute("data-ply"));
+          renderGame();
+        });
+      });
+    }
+
+    renderReplayTab(g);
+    renderEngineTab(g);
+    hydrate();
+  }
+
+  function moveCell(g, i) {
+    var rec = g.records[i];
+    if (!rec) { return '<span class="mv empty"></span>'; }
+    var activePly = (g.viewPly === null || g.viewPly === undefined) ? g.records.length : g.viewPly;
+    return '<span class="mv' + (activePly === i + 1 ? " active" : "") + '" data-ply="' + (i + 1) + '">' +
+      esc(rec.san) + (rec.fromBook ? ' <span class="tag book">库</span>' : "") + "</span>";
+  }
+
+  function renderReplayTab(g) {
+    var ply = (g.viewPly === null || g.viewPly === undefined) ? g.records.length : g.viewPly;
+    var html = UI.panelTitle("复盘", "list-ordered") +
+      '<div class="btn-group">' +
+      '<button class="btn" id="rpStart">⏮ 开局</button>' +
+      '<button class="btn" id="rpPrev">◀ 上一步</button>' +
+      '<button class="btn" id="rpNext">下一步 ▶</button>' +
+      '<button class="btn" id="rpEnd">终局 ⏭</button></div>' +
+      UI.kv("当前步", ply + " / " + g.records.length) +
+      '<div class="btn-group" style="margin-top:8px">' +
+      '<button class="btn primary" id="rpAnalyze"' + (g.records.length === 0 ? " disabled" : "") + ">" +
+      icon("sparkles") + "<span>引擎复盘分析</span></button></div>" +
+      '<div id="rpResult" style="margin-top:10px">';
+    if (g.analysis) {
+      html += g.analysis.map(function (a) {
+        var cls = a.classification && a.classification.cls ? a.classification.cls : "neutral";
+        var label = a.classification ? a.classification.label : "";
+        return '<div class="q-row"><span class="ply">' + (Math.floor(a.ply / 2) + 1) +
+          (a.side === "black" ? "…" : ".") + '</span><span class="san">' + esc(a.san) + "</span>" +
+          '<span><span class="tag ' + esc(cls) + '">' + esc(label) + "</span> " +
+          '<span class="dim">损失 ' + Math.max(0, Math.round(a.drop)) + "cp</span></span></div>";
+      }).join("");
+    } else {
+      html += UI.empty("复盘分析会逐着给出评分与分类（好着 / 错着 / 漏着等）。", "sparkles");
+    }
+    html += "</div>";
+    el("tab-replay").innerHTML = html;
+    function setPly(p) {
+      g.viewPly = Math.max(0, Math.min(g.records.length, p));
+      if (g.viewPly === g.records.length) { g.viewPly = null; }
+      renderGame();
+    }
+    el("rpStart").addEventListener("click", function () { setPly(0); });
+    el("rpPrev").addEventListener("click", function () { setPly(ply - 1); });
+    el("rpNext").addEventListener("click", function () { setPly(ply + 1); });
+    el("rpEnd").addEventListener("click", function () { setPly(g.records.length); });
+    var analyzeBtn = el("rpAnalyze");
+    if (analyzeBtn) {
+      analyzeBtn.addEventListener("click", function () {
+        analyzeBtn.disabled = true;
+        analyzeBtn.innerHTML = icon("loader") + "<span>分析中…</span>";
+        hydrate();
+        EC.analyzeGame(g.states, {
+          depth: Math.min(4, settings().analysisDepth),
+          timeMs: Math.min(800, settings().analysisTimeMs)
+        }).then(function (out) {
+          g.analysis = out;
+          renderTabs();
+        }).catch(function (err) {
+          UI.toast("复盘分析失败：" + err.message);
+          renderTabs();
+        });
+      });
+    }
+  }
+
+  function renderEngineTab(g) {
+    el("tab-engine").innerHTML =
+      UI.panelTitle("引擎", "cpu") +
+      UI.kv("运行模式", EC.mode === "worker" ? "Web Worker" : "主线程（兜底）") +
+      UI.kv("分析深度", String(settings().analysisDepth)) +
+      UI.kv("分析时限", settings().analysisTimeMs + " ms") +
+      '<div class="btn-group" style="margin:8px 0">' +
+      '<button class="btn primary" id="engSearch">' + icon("search-check") + "<span>分析当前局面</span></button>" +
+      '<button class="btn" id="engSelfTest">' + icon("shield-check") + "<span>perft 自测</span></button></div>" +
+      '<div id="engOut">' + UI.empty("分析结果会显示最佳走法、评分与主变例。", "cpu") + "</div>" +
+      UI.panelTitle("导入 / 导出", "file-text") +
+      '<div class="field"><div class="field-label">FEN</div>' +
+      '<input class="input mono" id="fenInput" value="' + esc(E.fenFromState(viewState(g))) + '" /></div>' +
+      '<div class="btn-group"><button class="btn" id="fenLoad">以此 FEN 开局</button>' +
+      '<button class="btn" id="fenCopy">复制 FEN</button></div>' +
+      '<div class="field" style="margin-top:12px"><div class="field-label">PGN</div>' +
+      '<textarea class="textarea" id="pgnInput" placeholder="粘贴 PGN 后点导入，或点导出生成当前对局 PGN"></textarea></div>' +
+      '<div class="btn-group"><button class="btn" id="pgnImport">导入 PGN</button>' +
+      '<button class="btn" id="pgnExport">生成 PGN</button></div>';
+    hydrate();
+
+    el("engSearch").addEventListener("click", function () {
+      var st = viewState(g);
+      var out = el("engOut");
+      out.innerHTML = UI.empty("引擎计算中…", "loader");
+      hydrate();
+      EC.search({
+        board: st.board, side: st.turn, castling: st.castling, enPassant: st.enPassant,
+        depth: settings().analysisDepth, timeMs: settings().analysisTimeMs
+      }).then(function (res) {
+        if (!res || !res.bestMove) {
+          out.innerHTML = UI.empty("当前局面无合法走法。", "triangle-alert");
+          hydrate();
+          return;
+        }
+        var pvText = (res.pv || []).map(function (m) { return coordOf(m); }).join(" ");
+        out.innerHTML =
+          '<div class="best-move"><span class="san">' + esc(E.sanForMove(st.board, res.bestMove, true)) +
+          '</span><span class="sc">' + esc(E.formatEvalScore(res.bestScore || 0)) + "</span></div>" +
+          UI.kv("深度", String(res.depth || "-")) +
+          UI.kv("节点", E.formatNumber ? E.formatNumber(res.nodes || 0) : String(res.nodes || 0)) +
+          UI.kv("用时", (res.time || 0) + " ms") +
+          '<div class="pv-line">PV: ' + esc(pvText || "—") + "</div>";
+        hydrate();
+      }).catch(function (err) {
+        out.innerHTML = UI.empty("分析失败：" + err.message, "triangle-alert");
+        hydrate();
+      });
+    });
+
+    el("engSelfTest").addEventListener("click", function () {
+      var out = el("engOut");
+      out.innerHTML = UI.empty("perft 自测中（深度 1–4）…", "loader");
+      hydrate();
+      EC.selfTest().then(function (res) {
+        out.innerHTML = res.results.map(function (r) {
+          return UI.kv("perft(" + r.depth + ")",
+            r.got + " / " + r.want + " " + (r.ok ? "✓" : "✗"));
+        }).join("") + UI.kv("结论", res.ok ? "全部通过" : "存在偏差");
+        hydrate();
+      }).catch(function (err) {
+        out.innerHTML = UI.empty("自测失败：" + err.message, "triangle-alert");
+        hydrate();
+      });
+    });
+
+    el("fenLoad").addEventListener("click", function () {
+      var fen = el("fenInput").value.trim();
+      if (!E.stateFromFEN(fen)) { UI.toast("FEN 无法识别"); return; }
+      newGame({ mode: S.setup.mode, side: S.setup.side, difficulty: S.setup.difficulty, timeMinutes: S.setup.timeMinutes, fen: fen });
+    });
+    el("fenCopy").addEventListener("click", function () {
+      UI.copyText(el("fenInput").value, "FEN 已复制");
+    });
+    el("pgnExport").addEventListener("click", function () {
+      el("pgnInput").value = buildPgnText(g);
+      UI.toast("PGN 已生成");
+    });
+    el("pgnImport").addEventListener("click", function () {
+      var text = el("pgnInput").value.trim();
+      if (!text) { UI.toast("先粘贴 PGN"); return; }
+      var parsed = E.parsePGN(text);
+      if (parsed.error) { UI.toast(parsed.error); return; }
+      if (!parsed.moves.length) { UI.toast("PGN 里没有可识别的走法"); return; }
+      var startFen = parsed.headers && parsed.headers.FEN ? parsed.headers.FEN : null;
+      newGame({ mode: "pvp", difficulty: S.setup.difficulty, timeMinutes: 0, fen: startFen || undefined });
+      parsed.moves.forEach(function (m) {
+        var st = currentState(S.game);
+        var legal = E.legalMoves(st);
+        var match = null;
+        legal.forEach(function (lm) {
+          if (lm.fr === m.move.fr && lm.fc === m.move.fc && lm.mv.r === m.move.mv.r && lm.mv.c === m.move.mv.c) {
+            if (!match || (m.move.mv.promote && lm.mv.promote === m.move.mv.promote)) { match = lm; }
+          }
+        });
+        if (match && !S.game.result) {
+          var san = E.sanForMove(st.board, match, true);
+          S.game.records.push({ san: san, move: match, side: st.turn, board: st.board, coord: coordOf(match) });
+          S.game.states.push(E.applyMove(st, match));
+        }
+      });
+      var status = statusOf(S.game);
+      if (status.over) { finishGame(status.result, status.reason); }
+      else { renderGame(); }
+      UI.toast("已导入 " + parsed.moves.length + " 步");
+    });
+  }
+
+  /* ================= 棋盘交互 ================= */
+
+  function legalFrom(g, r, c) {
+    return E.legalMoves(currentState(g)).filter(function (m) { return m.fr === r && m.fc === c; });
+  }
+
+  function tryMoveTo(g, r, c) {
+    if (!g.selected) { return false; }
+    var candidates = legalFrom(g, g.selected.r, g.selected.c).filter(function (m) {
+      return m.mv.r === r && m.mv.c === c;
+    });
+    if (!candidates.length) { return false; }
+    if (candidates.length > 1 && candidates[0].mv.promote) {
+      var side = currentState(g).turn;
+      var names = { Q: "后", R: "车", B: "象", N: "马" };
+      UI.openModal({
+        title: "选择升变棋子",
+        body: '<div class="promo-grid">' + candidates.map(function (m, i) {
+          var code = (side === "white" ? "w" : "b") + String(m.mv.promote).toUpperCase();
+          return '<button class="promo-btn" data-promo="' + i + '"><img src="' +
+            esc(Store.pieceSrc(settings().pieceSet, code)) + '" alt="" /><span>' +
+            esc(names[String(m.mv.promote).toUpperCase()] || m.mv.promote) + "</span></button>";
+        }).join("") + "</div>",
+        actions: [{ label: "取消", cls: "ghost" }],
+        onMount: function (body) {
+          UI.qsa("[data-promo]", body).forEach(function (btn) {
+            btn.addEventListener("click", function () {
+              UI.closeModal();
+              applyRecord(candidates[Number(btn.getAttribute("data-promo"))], false);
+            });
+          });
+        }
+      });
+      return true;
+    }
+    applyRecord(candidates[0], false);
+    return true;
+  }
+
+  function onSquare(r, c) {
+    var g = S.game;
+    if (!g || g.result || g.aiBusy) { return; }
+    if (g.viewPly !== null && g.viewPly !== undefined) {
+      UI.toast("正在回看历史局面，点「回到实况」继续对局");
+      return;
+    }
+    if (!isHumanTurn(g)) { return; }
+    if (g.selected && tryMoveTo(g, r, c)) { return; }
+    var st = currentState(g);
+    var piece = st.board[r][c];
+    var mine = piece && ((st.turn === "white") === (piece === piece.toUpperCase()));
+    if (mine) {
+      g.selected = { r: r, c: c };
+      g.targets = legalFrom(g, r, c).map(function (m) { return { r: m.mv.r, c: m.mv.c }; });
+    } else {
+      g.selected = null;
+      g.targets = [];
+    }
+    renderBoardOnly();
+  }
+
+  function undoMove() {
+    var g = S.game;
+    if (!g || g.aiBusy || g.records.length === 0) { return; }
+    var wasSaved = g.saved;
+    if (g.mode === "pvp") {
+      g.records.pop(); g.states.pop();
+    } else {
+      while (g.records.length > 0) {
+        g.records.pop(); g.states.pop();
+        if (currentState(g).turn === g.playerSide) { break; }
+      }
+    }
+    g.result = null;
+    g.reason = "";
+    g.selected = null;
+    g.targets = [];
+    g.hint = null;
+    g.viewPly = null;
+    g.analysis = null;
+    g.note = wasSaved ? "已记录的战绩不回滚" : "";
+    if (g.clocks && !g.timerId) { startClock(); }
+    renderGame();
+  }
+
+  function requestHint() {
+    var g = S.game;
+    if (!g || g.result || g.aiBusy) { return; }
+    var st = currentState(g);
+    UI.toast("引擎计算提示中…");
+    EC.hint(st, { depth: Math.min(5, settings().analysisDepth), timeMs: Math.min(2000, settings().analysisTimeMs) })
+      .then(function (res) {
+        if (!res || !res.move) { UI.toast("当前局面没有可提示的走法"); return; }
+        g.hint = res.move;
+        g.note = "提示：" + (res.sanText || coordOf(res.move)) + (res.reason ? " · " + res.reason : "");
+        renderGame();
+      }).catch(function (err) { UI.toast("提示失败：" + err.message); });
+  }
+
+  function offerDraw() {
+    var g = S.game;
+    if (!g || g.result) { return; }
+    if (g.mode === "pvp") {
+      UI.confirm("同意和棋？", "双人对战：双方同意后本局判和。", "同意和棋", function () {
+        finishGame("1/2-1/2", "双方同意和棋");
+      });
+      return;
+    }
+    var st = currentState(g);
+    var score = E.evaluate(st.board, g.playerSide);
+    if (Math.abs(score) < 150) {
+      finishGame("1/2-1/2", "AI 接受求和");
+    } else if (score >= 150) {
+      UI.toast("你占优，AI 不想和棋，继续下吧");
+    } else {
+      UI.toast("AI 占优，拒绝求和");
+    }
+  }
+
+  function resignGame() {
+    var g = S.game;
+    if (!g || g.result) { return; }
+    var loser = g.mode === "pvp" ? currentState(g).turn : g.playerSide;
+    UI.confirm("确认认输？", sideLabel(loser) + "认输，本局结束。", "认输", function () {
+      finishGame(loser === "white" ? "0-1" : "1-0", sideLabel(loser) + "认输");
+    }, "danger");
+  }
+
+  /* ================= 残局训练 / AI 说明 ================= */
+
+  function renderEndgame() {
+    var presets = E.endgamePresets || [];
+    el("endgameList").innerHTML = presets.map(function (p, i) {
+      return '<div class="entry-card"><span class="entry-top"><span class="entry-ico">' + icon("target") +
+        '</span><span class="entry-tag">' + esc(p.type) + "</span></span>" +
+        '<span class="entry-title">' + esc(p.name) + "</span>" +
+        '<span class="entry-desc">' + esc(p.desc) + "</span>" +
+        '<span class="entry-actions"><button class="btn primary" data-endgame="' + i + '">' +
+        icon("play") + "<span>开始训练</span></button></span></div>";
+    }).join("");
+    UI.qsa("[data-endgame]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var p = presets[Number(btn.getAttribute("data-endgame"))];
+        S.setup.mode = "pve";
+        newGame({
+          mode: "endgame",
+          difficulty: Math.max(2, S.setup.difficulty),
+          timeMinutes: 0,
+          fen: p.fen,
+          endgameType: p.type
+        });
+        go("game");
+        UI.toast(p.name + "：执白将杀黑王");
+      });
+    });
+    hydrate();
+  }
+
+  function renderAiInfo() {
+    el("aiInfoBody").innerHTML = '<div class="doc">' + UI.md(window.AIINFO_MD || "") + "</div>";
+    hydrate();
+  }
+
+  /* ================= AI 测试台 ================= */
+
+  function renderAiTest() {
+    var t = S.aitest;
+    el("atFenPanel").innerHTML = UI.panelTitle("局面装载（FEN）", "layout-grid") +
+      '<div class="field"><input class="input mono" id="atFen" value="' + esc(t.fen) + '" /></div>' +
+      '<div class="btn-group">' +
+      '<button class="btn" data-at-fen="initial">初始局面</button>' +
+      '<button class="btn" data-at-fen="kiwipete">Kiwipete</button>' +
+      '<button class="btn" data-at-fen="kqk">残局 KQK</button>' +
+      '<button class="btn" data-at-fen="tactical">战术局面</button></div>' +
+      '<div id="atBoardText" style="margin-top:10px"></div>';
+    el("atParamsPanel").innerHTML = UI.panelTitle("搜索参数", "sliders-horizontal") +
+      '<div class="setup-grid">' +
+      '<div><div class="field-label">深度</div>' + UI.stepper("atDepth", t.depth, 1, 10, 1, "层") + "</div>" +
+      '<div><div class="field-label">时限</div>' + UI.stepper("atTime", t.timeMs, 100, 30000, 100, "ms") + "</div>" +
+      "</div>" +
+      '<div class="btn-group" style="margin-top:12px">' +
+      '<button class="btn primary" id="atSearch">' + icon("search-check") + "<span>运行搜索</span></button>" +
+      '<button class="btn" id="atPerft">' + icon("shield-check") + "<span>perft 自测</span></button></div>" +
+      '<div id="atSearchOut" class="engine-out"></div>';
+    el("atPerftPanel").innerHTML = UI.panelTitle("自我对弈", "swords") +
+      '<p class="dim">引擎左右互搏一局（双方使用上方深度/时限，上限 120 步），结果写入下方日志。</p>' +
+      '<div class="btn-group" style="margin-top:10px">' +
+      '<button class="btn primary" id="atSelfPlay">' + icon("play") + "<span>开始自我对弈</span></button>" +
+      '<button class="btn" id="atSelfStop" disabled>' + icon("pause") + "<span>停止</span></button></div>" +
+      UI.logBox("atSelfLog", "—");
+    el("atMatchPanel").innerHTML = UI.panelTitle("引擎状态", "cpu") +
+      UI.kv("运行模式", EC.mode === "worker" ? "Web Worker" : "主线程（兜底）") +
+      UI.kv("难度档位", difficultyList().map(function (d) { return d.label; }).join(" / ")) +
+      UI.kv("开局热记录", String(Store.heatCount()) + " 个局面");
+    renderLibraryPanel();
+    hydrate();
+    bindAiTest();
+    updateAtBoardText();
+  }
+
+  function renderLibraryPanel() {
+    var lib = Store.gameLib;
+    var html = UI.panelTitle("对局库", "database");
+    if (!lib.length) {
+      html += UI.empty("还没有存档对局。打完一局后会自动存入这里。", "database");
+    } else {
+      html += lib.slice(0, 20).map(function (g, i) {
+        return '<div class="q-row"><span class="ply">' + esc(UI.fmtTime(g.at).slice(5)) + "</span>" +
+          '<span class="san">' + esc(g.result || "*") + "</span>" +
+          "<span>" + esc((g.opening || "对局") + " · " + (g.moves || 0) + " 步 · " + (g.reason || "")) +
+          ' <button class="btn ghost" data-lib-load="' + i + '">查看 PGN</button></span></div>';
+      }).join("");
+      html += '<div class="btn-group" style="margin-top:10px">' +
+        '<button class="btn" id="libExport">' + icon("download") + "<span>导出对局库 JSON</span></button>" +
+        '<button class="btn danger" id="libClear">' + icon("trash") + "<span>清空对局库</span></button></div>";
+    }
+    el("atLibPanel").innerHTML = html;
+    hydrate();
+    UI.qsa("[data-lib-load]", el("atLibPanel")).forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var g = lib[Number(btn.getAttribute("data-lib-load"))];
+        UI.openModal({
+          title: "对局 PGN",
+          body: '<pre class="log-box">' + esc(g.pgn || "（无 PGN）") + "</pre>",
+          actions: [
+            { label: "复制", cls: "primary", onClick: function () { UI.copyText(g.pgn || "", "PGN 已复制"); } },
+            { label: "关闭", cls: "ghost" }
+          ]
+        });
+      });
+    });
+    var exp = el("libExport");
+    if (exp) {
+      exp.addEventListener("click", function () {
+        UI.download("ykx-chess-library.json", JSON.stringify(lib, null, 2));
+      });
+    }
+    var clr = el("libClear");
+    if (clr) {
+      clr.addEventListener("click", function () {
+        UI.confirm("清空对局库？", "所有已存对局将被删除，此操作不可恢复。", "清空", function () {
+          Store.clearLibrary();
+          renderLibraryPanel();
+          UI.toast("对局库已清空");
+        }, "danger");
+      });
+    }
+  }
+
+  function updateAtBoardText() {
+    var st = E.stateFromFEN(S.aitest.fen);
+    var node = el("atBoardText");
+    if (!node) { return; }
+    node.innerHTML = st
+      ? UI.logBox("atBoardPre", E.boardToText(st)) +
+        UI.kv("行棋方", sideLabel(st.turn)) +
+        UI.kv("合法走法", String(E.legalMoves(st).length))
+      : UI.empty("FEN 无法识别，请检查格式。", "triangle-alert");
+    hydrate();
+  }
+
+  function bindAiTest() {
+    var presets = {
+      initial: INITIAL_FEN,
+      kiwipete: "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+      kqk: "8/8/8/4k3/8/8/4Q3/4K3 w - - 0 1",
+      tactical: "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 0 1"
+    };
+    UI.qsa("[data-at-fen]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        S.aitest.fen = presets[btn.getAttribute("data-at-fen")];
+        el("atFen").value = S.aitest.fen;
+        updateAtBoardText();
+      });
+    });
+    el("atFen").addEventListener("change", function () {
+      S.aitest.fen = el("atFen").value.trim();
+      updateAtBoardText();
+    });
+    UI.qsa("[data-stepper]").forEach(function (box) {
+      var input = box.querySelector("input");
+      box.querySelectorAll("[data-st]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var step = Number(input.step) || 1;
+          var delta = btn.getAttribute("data-st") === "inc" ? step : -step;
+          input.value = Math.max(Number(input.min), Math.min(Number(input.max), Number(input.value) + delta));
+          input.dispatchEvent(new Event("change"));
+        });
+      });
+    });
+    el("atDepth").addEventListener("change", function () {
+      S.aitest.depth = Math.max(1, Math.min(10, Number(el("atDepth").value) || 4));
+    });
+    el("atTime").addEventListener("change", function () {
+      S.aitest.timeMs = Math.max(100, Math.min(30000, Number(el("atTime").value) || 1000));
+    });
+
+    el("atSearch").addEventListener("click", function () {
+      var st = E.stateFromFEN(S.aitest.fen);
+      var out = el("atSearchOut");
+      if (!st) { UI.toast("FEN 无法识别"); return; }
+      out.innerHTML = UI.empty("搜索中…", "loader");
+      hydrate();
+      EC.search({
+        board: st.board, side: st.turn, castling: st.castling, enPassant: st.enPassant,
+        depth: S.aitest.depth, timeMs: S.aitest.timeMs
+      }).then(function (res) {
+        if (!res || !res.bestMove) {
+          out.innerHTML = UI.empty("无合法走法。", "triangle-alert");
+          hydrate();
+          return;
+        }
+        out.innerHTML =
+          '<div class="best-move"><span class="san">' + esc(E.sanForMove(st.board, res.bestMove, true)) +
+          '</span><span class="sc">' + esc(E.formatEvalScore(res.bestScore || 0)) + "</span></div>" +
+          UI.kv("深度", String(res.depth || "-")) +
+          UI.kv("节点", E.formatNumber ? E.formatNumber(res.nodes || 0) : String(res.nodes || 0)) +
+          UI.kv("用时", (res.time || 0) + " ms") +
+          '<div class="pv-line">PV: ' + esc((res.pv || []).map(coordOf).join(" ") || "—") + "</div>";
+        hydrate();
+      }).catch(function (err) {
+        out.innerHTML = UI.empty("搜索失败：" + err.message, "triangle-alert");
+        hydrate();
+      });
+    });
+
+    el("atPerft").addEventListener("click", function () {
+      var out = el("atSearchOut");
+      out.innerHTML = UI.empty("perft 自测中（深度 1–4）…", "loader");
+      hydrate();
+      EC.selfTest().then(function (res) {
+        out.innerHTML = res.results.map(function (r) {
+          return UI.kv("perft(" + r.depth + ")", r.got + " / " + r.want + " " + (r.ok ? "✓" : "✗"));
+        }).join("") + UI.kv("结论", res.ok ? "全部通过" : "存在偏差");
+        hydrate();
+      }).catch(function (err) {
+        out.innerHTML = UI.empty("自测失败：" + err.message, "triangle-alert");
+        hydrate();
+      });
+    });
+
+    el("atSelfPlay").addEventListener("click", runSelfPlay);
+    el("atSelfStop").addEventListener("click", function () {
+      S.aitest.stopSelfPlay = true;
+    });
+  }
+
+  function runSelfPlay() {
+    var startBtn = el("atSelfPlay");
+    var stopBtn = el("atSelfStop");
+    var log = el("atSelfLog");
+    var st = E.stateFromFEN(S.aitest.fen) || E.initialState();
+    var states = [st];
+    var sans = [];
+    S.aitest.stopSelfPlay = false;
+    startBtn.disabled = true;
+    stopBtn.disabled = false;
+    log.textContent = "自我对弈开始…";
+    function step() {
+      if (S.aitest.stopSelfPlay) {
+        log.textContent += "\n已停止（" + sans.length + " 步）";
+        startBtn.disabled = false; stopBtn.disabled = true;
+        return;
+      }
+      var probe = { states: states, records: sans.map(function (s) { return { san: s }; }) };
+      var status = statusOf(probe);
+      if (status.over || sans.length >= 120) {
+        log.textContent += "\n结束：" + (status.over ? status.result + " · " + status.reason : "达到步数上限");
+        startBtn.disabled = false; stopBtn.disabled = true;
+        return;
+      }
+      EC.search({
+        board: st.board, side: st.turn, castling: st.castling, enPassant: st.enPassant,
+        depth: Math.min(4, S.aitest.depth), timeMs: Math.min(800, S.aitest.timeMs)
+      }).then(function (res) {
+        if (!res || !res.bestMove) {
+          log.textContent += "\n无合法走法，结束。";
+          startBtn.disabled = false; stopBtn.disabled = true;
+          return;
+        }
+        var san = E.sanForMove(st.board, res.bestMove, true);
+        sans.push(san);
+        st = E.applyMove(st, res.bestMove);
+        states.push(st);
+        var line = sans.map(function (s, i) {
+          return i % 2 === 0 ? (i / 2 + 1) + ". " + s : s;
+        }).join(" ");
+        log.textContent = line;
+        log.scrollTop = log.scrollHeight;
+        step();
+      }).catch(function (err) {
+        log.textContent += "\n失败：" + err.message;
+        startBtn.disabled = false; stopBtn.disabled = true;
+      });
+    }
+    step();
+  }
+
+  /* ================= 设置 ================= */
+
+  function renderSettings() {
+    var s = settings();
+    var avatarItems = Store.AVATAR_CODEPOINTS.map(function (cp, i) {
+      return { id: i, cp: i, label: "" };
+    });
+    el("settingsBody").innerHTML =
+      '<div class="panel"><div class="sec"><h3>外观</h3>' +
+      UI.toggleRow("setDark", "深色模式", "深色界面，适合夜间", s.darkMode) +
+      UI.toggleRow("setMotion", "动画", "界面过渡动画", s.animationsEnabled) +
+      '<div class="field"><div class="field-label">棋盘材质</div>' +
+      UI.chipRow("theme", Store.BOARD_THEMES, s.theme, { swatch: true }) + "</div>" +
+      '<div class="field"><div class="field-label">棋子套装</div>' +
+      UI.chipRow("pieceSet", Store.PIECE_SETS, s.pieceSet, { piece: true }) + "</div>" +
+      '<div class="field"><div class="field-label">我的头像</div>' +
+      UI.chipRow("avatar", avatarItems, s.avatarIndex, { avatar: true }) + "</div>" +
+      '<div class="field"><div class="field-label">面板不透明度</div>' +
+      '<div class="slider-row"><input type="range" id="setOpacity" min="0.7" max="1" step="0.01" value="' + s.panelOpacity + '" />' +
+      '<span class="slider-val" id="setOpacityVal">' + Math.round(s.panelOpacity * 100) + "%</span></div></div>" +
+      '<div class="field"><div class="field-label">字号</div>' +
+      '<div class="slider-row"><input type="range" id="setFont" min="0.9" max="1.2" step="0.05" value="' + s.fontScale + '" />' +
+      '<span class="slider-val" id="setFontVal">' + Math.round(s.fontScale * 100) + "%</span></div></div>" +
+      "</div></div>" +
+      '<div class="panel"><div class="sec"><h3>对局偏好</h3>' +
+      UI.toggleRow("setLegal", "显示合法落点", "选中棋子时高亮可走位置", s.showLegalMoves) +
+      UI.toggleRow("setCoords", "显示坐标", "棋盘边缘的 a–h / 1–8", s.showCoords) +
+      UI.toggleRow("setThinking", "显示思考条", "AI 计算时显示进度", s.showThinkingBar) +
+      UI.toggleRow("setSound", "音效", "走子提示音（Web Audio）", s.soundEnabled) +
+      UI.toggleRow("setFlip", "翻转棋盘", "默认从黑方视角看棋盘", s.boardFlip) +
+      UI.toggleRow("setHeat", "开局热迁移记录", "记录局面访问次数", s.openingHeatEnabled) +
+      '<div class="setup-grid" style="margin-top:10px">' +
+      '<div><div class="field-label">分析深度</div>' + UI.stepper("setDepth", s.analysisDepth, 1, 10, 1, "层") + "</div>" +
+      '<div><div class="field-label">分析时限</div>' + UI.stepper("setTime", s.analysisTimeMs, 200, 30000, 200, "ms") + "</div>" +
+      "</div></div></div>" +
+      '<div class="panel"><div class="sec"><h3>数据管理</h3>' +
+      '<p class="dim">设置、账号与对局库只保存在本机浏览器（localStorage），不会上传。</p>' +
+      '<div class="btn-group" style="margin-top:10px">' +
+      '<button class="btn" id="dataExport">' + icon("download") + "<span>导出设置 JSON</span></button>" +
+      '<button class="btn" id="dataImportBtn">' + icon("upload") + "<span>导入设置</span></button>" +
+      '<button class="btn danger" id="dataClearLib">' + icon("trash") + "<span>清空对局库</span></button>" +
+      '<button class="btn danger" id="dataClearAll">' + icon("delete") + "<span>清除全部本地数据</span></button></div>" +
+      '<div class="field" id="dataImportBox" hidden style="margin-top:12px">' +
+      '<textarea class="textarea" id="dataImportText" placeholder="粘贴导出的设置 JSON"></textarea>' +
+      '<div class="btn-group" style="margin-top:8px"><button class="btn primary" id="dataImportGo">确认导入</button></div></div>' +
+      "</div></div>" +
+      '<div class="panel"><div class="sec"><h3>关于</h3>' +
+      UI.kv("项目", "ykx-chess") +
+      UI.kv("引擎模式", EC.mode === "worker" ? "Web Worker" : "主线程（兜底）") +
+      UI.kv("单文件版", '<a href="ykx-chess.html">ykx-chess.html</a>') +
+      '<p class="dim">素材授权见仓库 ATTRIBUTIONS.md；代码采用 MIT 许可证。</p>' +
+      "</div></div>";
+    hydrate();
+    bindSettings();
+  }
+
+  function bindSettings() {
+    function toggle(id, key, after) {
+      var node = el(id);
+      if (!node) { return; }
+      node.addEventListener("change", function () {
+        Store.setSetting(key, node.checked);
+        if (after) { after(); }
+      });
+    }
+    toggle("setDark", "darkMode");
+    toggle("setMotion", "animationsEnabled");
+    toggle("setLegal", "showLegalMoves");
+    toggle("setCoords", "showCoords");
+    toggle("setThinking", "showThinkingBar");
+    toggle("setSound", "soundEnabled", function () { beep(660, 90); });
+    toggle("setFlip", "boardFlip");
+    toggle("setHeat", "openingHeatEnabled");
+
+    UI.qsa("[data-chip]", el("settingsBody")).forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        var name = chip.getAttribute("data-chip");
+        var value = chip.getAttribute("data-value");
+        if (name === "theme") { Store.setSetting("theme", value); }
+        if (name === "pieceSet") { Store.setSetting("pieceSet", value); }
+        if (name === "avatar") { Store.setSetting("avatarIndex", Number(value), true); }
+        renderSettings();
+      });
+    });
+
+    el("setOpacity").addEventListener("input", function () {
+      Store.setSetting("panelOpacity", Number(el("setOpacity").value));
+      el("setOpacityVal").textContent = Math.round(Number(el("setOpacity").value) * 100) + "%";
+    });
+    el("setFont").addEventListener("input", function () {
+      Store.setSetting("fontScale", Number(el("setFont").value));
+      el("setFontVal").textContent = Math.round(Number(el("setFont").value) * 100) + "%";
+    });
+    UI.qsa("[data-stepper]", el("settingsBody")).forEach(function (box) {
+      var input = box.querySelector("input");
+      box.querySelectorAll("[data-st]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var step = Number(input.step) || 1;
+          var delta = btn.getAttribute("data-st") === "inc" ? step : -step;
+          input.value = Math.max(Number(input.min), Math.min(Number(input.max), Number(input.value) + delta));
+          input.dispatchEvent(new Event("change"));
+        });
+      });
+    });
+    el("setDepth").addEventListener("change", function () {
+      Store.setSetting("analysisDepth", Math.max(1, Math.min(10, Number(el("setDepth").value) || 6)), true);
+    });
+    el("setTime").addEventListener("change", function () {
+      Store.setSetting("analysisTimeMs", Math.max(200, Math.min(30000, Number(el("setTime").value) || 2000)), true);
+    });
+
+    el("dataExport").addEventListener("click", function () {
+      UI.download("ykx-chess-settings.json", Store.exportSettings());
+    });
+    el("dataImportBtn").addEventListener("click", function () {
+      el("dataImportBox").hidden = !el("dataImportBox").hidden;
+    });
+    el("dataImportGo").addEventListener("click", function () {
+      var res = Store.importSettings(el("dataImportText").value);
+      if (res.ok) { UI.toast("设置已导入"); renderSettings(); }
+      else { UI.toast(res.error || "导入失败"); }
+    });
+    el("dataClearLib").addEventListener("click", function () {
+      UI.confirm("清空对局库？", "所有已存对局将被删除。", "清空", function () {
+        Store.clearLibrary();
+        UI.toast("对局库已清空");
+      }, "danger");
+    });
+    el("dataClearAll").addEventListener("click", function () {
+      UI.confirm("清除全部本地数据？", "账号、战绩与对局库将被删除，设置保留。", "清除", function () {
+        Store.clearAll();
+        renderAcctChip();
+        UI.toast("本地数据已清除");
+      }, "danger");
+    });
+  }
+
+  /* ================= 账号 ================= */
+
+  function renderAccount() {
+    var user = Store.currentUser();
+    var body = el("accountBody");
+    if (user) {
+      var st = user.stats || { games: 0, wins: 0, losses: 0, draws: 0 };
+      var winRate = st.games ? Math.round((st.wins + st.draws * 0.5) / st.games * 100) : 0;
+      body.innerHTML =
+        '<div class="panel"><div class="row">' +
+        '<span class="avatar" style="width:44px;height:44px"><img src="' + esc(Store.avatarSrc(user.avatarIndex)) + '" alt="" /></span>' +
+        "<div><h3>" + esc(user.nickname) + '</h3><p class="dim">@' + esc(user.username) +
+        " · 注册于 " + esc(UI.fmtTime(user.createdAt)) + "</p></div></div>" +
+        '<div class="stat-row">' +
+        '<div class="stat-card"><div class="k">本地 ELO</div><div class="v">' + user.elo + '</div><div class="d">与 AI 对局结算</div></div>' +
+        '<div class="stat-card"><div class="k">总局数</div><div class="v">' + st.games + '</div><div class="d">胜 ' + st.wins + " · 负 " + st.losses + " · 和 " + st.draws + "</div></div>" +
+        '<div class="stat-card"><div class="k">得分率</div><div class="v">' + winRate + '%</div><div class="d">胜 + 半和</div></div>' +
+        "</div>" +
+        '<div class="btn-group" style="margin-top:14px">' +
+        '<button class="btn primary" id="acctPlay">' + icon("swords") + "<span>开始对局</span></button>" +
+        '<button class="btn" id="acctLogout">' + icon("log-out") + "<span>退出登录</span></button></div></div>";
+      hydrate();
+      el("acctPlay").addEventListener("click", function () { go("game"); });
+      el("acctLogout").addEventListener("click", function () {
+        Store.logout();
+        renderAccount();
+        renderAcctChip();
+        UI.toast("已退出登录");
+      });
+      return;
+    }
+    body.innerHTML =
+      '<div class="panel">' +
+      '<div class="seg" style="margin-bottom:14px">' +
+      '<button id="authTabLogin" class="active">登录</button>' +
+      '<button id="authTabRegister">注册</button></div>' +
+      '<div id="authMsg"></div>' +
+      '<div class="field"><div class="field-label">用户名</div>' +
+      '<input class="input" id="authUser" autocomplete="username" placeholder="2–16 个字符" /></div>' +
+      '<div class="field" id="authNickField" hidden><div class="field-label">昵称（可选）</div>' +
+      '<input class="input" id="authNick" placeholder="显示名" /></div>' +
+      '<div class="field"><div class="field-label">密码</div>' +
+      '<input class="input" id="authPass" type="password" autocomplete="current-password" placeholder="至少 4 位" /></div>' +
+      '<div class="field" id="authConfirmField" hidden><div class="field-label">确认密码</div>' +
+      '<input class="input" id="authConfirm" type="password" autocomplete="new-password" /></div>' +
+      '<button class="btn primary block lg" id="authSubmit">登录</button>' +
+      '<p class="dim" style="margin-top:10px">本地模拟账号：密码以加盐 SHA-256 保存在本机浏览器，不联网、不上传。换设备或清缓存后账号不存在。</p>' +
+      "</div>";
+    hydrate();
+    var mode = "login";
+    function setMode(next) {
+      mode = next;
+      el("authTabLogin").classList.toggle("active", mode === "login");
+      el("authTabRegister").classList.toggle("active", mode === "register");
+      el("authNickField").hidden = mode !== "register";
+      el("authConfirmField").hidden = mode !== "register";
+      el("authSubmit").textContent = mode === "login" ? "登录" : "注册并登录";
+      el("authMsg").innerHTML = "";
+    }
+    el("authTabLogin").addEventListener("click", function () { setMode("login"); });
+    el("authTabRegister").addEventListener("click", function () { setMode("register"); });
+    function submit() {
+      var res = mode === "login"
+        ? Store.login(el("authUser").value, el("authPass").value)
+        : Store.register(el("authUser").value, el("authPass").value, el("authConfirm").value, el("authNick").value);
+      if (!res.ok) {
+        el("authMsg").innerHTML = '<div class="form-msg err">' + esc(res.error) + "</div>";
+        return;
+      }
+      UI.toast(mode === "login" ? "欢迎回来，" + res.user.nickname : "注册成功，" + res.user.nickname);
+      renderAccount();
+      renderAcctChip();
+    }
+    el("authSubmit").addEventListener("click", submit);
+    ["authUser", "authPass", "authConfirm"].forEach(function (id) {
+      el(id).addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { submit(); }
+      });
+    });
+  }
+
+  /* ================= 初始化 ================= */
+
+  function init() {
+    Store.applyTheme();
+    el("menuBtn").addEventListener("click", function () { openMenu(true); });
+    el("menuClose").addEventListener("click", function () { openMenu(false); });
+    el("menuOverlay").addEventListener("click", function () { openMenu(false); });
+    el("settingsBtn").addEventListener("click", function () { go("settings"); });
+    el("modalClose").addEventListener("click", function () { UI.closeModal(); });
+    el("modalMask").addEventListener("click", function () { UI.closeModal(); });
+    document.addEventListener("click", function (e) {
+      var node = e.target.closest ? e.target.closest("[data-route]") : null;
+      if (node) { go(node.getAttribute("data-route")); }
+    });
+    UI.qsa("#gameTabs .tab").forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        UI.qsa("#gameTabs .tab").forEach(function (t) { t.classList.toggle("active", t === tab); });
+        UI.qsa(".tab-body").forEach(function (body) {
+          body.classList.toggle("active", body.id === "tab-" + tab.getAttribute("data-tab"));
+        });
+      });
+    });
+    UI.mountBoard(el("board"), {
+      onSquareClick: onSquare,
+      onDragStart: function (r, c) {
+        var g = S.game;
+        if (!g || !isHumanTurn(g)) { return; }
+        g.selected = { r: r, c: c };
+        g.targets = legalFrom(g, r, c).map(function (m) { return { r: m.mv.r, c: m.mv.c }; });
+        UI.setDragging(el("board"), true);
+        renderBoardOnly();
+      },
+      onDragEnd: function () { UI.setDragging(el("board"), false); },
+      onDrop: function (r, c) {
+        UI.setDragging(el("board"), false);
+        onSquare(r, c);
+      }
+    });
+    newGame({ mode: S.setup.mode, side: S.setup.side, difficulty: S.setup.difficulty, timeMinutes: S.setup.timeMinutes });
+    go("home");
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

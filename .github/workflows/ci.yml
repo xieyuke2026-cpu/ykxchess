@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Syntax-check browser scripts
+        run: |
+          for f in assets/js/*.js tools/*.mjs tests/*.mjs; do
+            node --check "$f"
+          done
+      - name: Generated files are in sync
+        run: node tools/build.mjs --check
+      - name: Repository checks
+        run: node tools/check.mjs
+      - name: Engine tests
+        run: node --test "tests/*.test.mjs"

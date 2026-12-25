@@ -1,33 +1,17 @@
-# ===== macOS =====
+# OS
 .DS_Store
-.AppleDouble
-.LSOverride
-Icon?
-._*
+Thumbs.db
 
-# ===== Xcode =====
-xcuserdata/
-*.xcuserstate
-*.xcuserdatad/
-DerivedData/
-build/
-*.moved-aside
-*.hmap
-*.ipa
-*.dSYM
-*.dSYM.zip
+# Editors
+.vscode/
+.idea/
+*.swp
 
-# ===== 依赖 =====
+# Node (tools/tests only; the web app has no dependencies)
 node_modules/
-Pods/
-.swiftpm/
+npm-debug.log*
 
-# ===== 构建产物 =====
-构建产物/
-
-# ===== 日志与历史备份 =====
-日志/
-备份/
-
-# ===== 工具运行状态 =====
-.superpowers/
+# Logs & temp
+*.log
+tmp/
+temp/
