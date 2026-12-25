@@ -162,22 +162,63 @@
    * o = { board, pieceSet, flip, selected:{r,c}, targets:[{r,c}], last:{fr,fc,tr,tc},
    *       hintFrom, hintTo, check:{r,c}, dragFrom, draggable }
    */
+  function buildSquares(container) {
+    // 格子与棋子 img 只建一次，之后增量更新，避免每次重绘整盘闪烁
+    var cells = [];
+    container.innerHTML = "";
+    for (var i = 0; i < 64; i++) {
+      var sq = document.createElement("div");
+      sq.className = "sq";
+      var img = document.createElement("img");
+      img.className = "piece";
+      img.alt = "";
+      img.draggable = false;
+      img.style.display = "none";
+      var ovl = document.createElement("div");
+      ovl.className = "ovl";
+      var dot = document.createElement("div");
+      dot.className = "dot";
+      dot.style.display = "none";
+      var ring = document.createElement("div");
+      ring.className = "ring";
+      ring.style.display = "none";
+      sq.appendChild(img);
+      sq.appendChild(ovl);
+      sq.appendChild(dot);
+      sq.appendChild(ring);
+      container.appendChild(sq);
+      cells.push({ sq: sq, img: img, dot: dot, ring: ring, cls: "", code: null, src: "" });
+    }
+    container._ykxCells = cells;
+    return cells;
+  }
+
   function paintBoard(container, o) {
     if (!container) { return; }
     o = o || {};
     var board = o.board;
     var flip = !!o.flip;
     var set = o.pieceSet || "chessnut";
-    var html = "";
+    var cells = container._ykxCells;
+    if (!cells || cells.length !== 64 || cells[0].sq.parentNode !== container) {
+      cells = buildSquares(container);
+    }
+    var targetSet = {};
+    (o.targets || []).forEach(function (t) {
+      if (t) { targetSet[t.r + "," + t.c] = true; }
+    });
+    var idx = 0;
     for (var dr = 0; dr < 8; dr++) {
-      for (var dc = 0; dc < 8; dc++) {
+      for (var dc = 0; dc < 8; dc++, idx++) {
         var r = flip ? 7 - dr : dr;
         var c = flip ? 7 - dc : dc;
+        var cell = cells[idx];
         var raw = (board && board[r]) ? (board[r][c] || "") : "";
         // 引擎棋盘用单字母（K/q），素材文件用 wK/bQ：统一成素材命名
         var code = raw.length === 1
           ? ((raw === raw.toUpperCase() ? "w" : "b") + raw.toUpperCase())
           : raw;
+        var isTarget = !!targetSet[r + "," + c];
         var cls = ["sq", ((r + c) % 2 === 0) ? "light" : "dark"];
         if (o.selected && o.selected.r === r && o.selected.c === c) { cls.push("sel"); }
         if (o.last && ((o.last.fr === r && o.last.fc === c) || (o.last.tr === r && o.last.tc === c))) { cls.push("last"); }
@@ -185,23 +226,41 @@
         if (o.hintTo && o.hintTo.r === r && o.hintTo.c === c) { cls.push("hint-to"); }
         if (o.check && o.check.r === r && o.check.c === c) { cls.push("check"); }
         if (o.dragFrom && o.dragFrom.r === r && o.dragFrom.c === c) { cls.push("drag-src"); }
-        var isTarget = false;
-        (o.targets || []).forEach(function (t) { if (t && t.r === r && t.c === c) { isTarget = true; } });
         if (isTarget) { cls.push("target"); }
         if (isTarget && code) { cls.push("capture"); }
-        html += '<div class="' + cls.join(" ") + '" data-r="' + r + '" data-c="' + c + '"' +
-          (code && o.draggable ? ' draggable="true"' : "") + ">";
-        if (code) { html += pieceImg(set, code); }
-        html += '<div class="ovl"></div>';
-        if (isTarget && !code) { html += '<div class="dot"></div>'; }
-        if (isTarget && code) { html += '<div class="ring"></div>'; }
-        html += "</div>";
+        var clsStr = cls.join(" ");
+        if (cell.cls !== clsStr) { cell.sq.className = clsStr; cell.cls = clsStr; }
+        if (cell.sq.getAttribute("data-r") !== String(r)) { cell.sq.setAttribute("data-r", r); }
+        if (cell.sq.getAttribute("data-c") !== String(c)) { cell.sq.setAttribute("data-c", c); }
+        var drag = !!(code && o.draggable);
+        if (cell.drag !== drag) {
+          if (drag) { cell.sq.setAttribute("draggable", "true"); }
+          else { cell.sq.removeAttribute("draggable"); }
+          cell.drag = drag;
+        }
+        if (cell.code !== code || cell.set !== set) {
+          cell.code = code;
+          cell.set = set;
+          if (code) {
+            var src = window.Store ? window.Store.pieceSrc(set, code)
+              : "assets/pieces/chessnut/" + code + ".svg";
+            if (cell.src !== src) { cell.img.src = src; cell.src = src; }
+            cell.img.style.display = "";
+          } else {
+            cell.img.style.display = "none";
+          }
+        }
+        var showDot = isTarget && !code;
+        if (cell.dotOn !== showDot) { cell.dot.style.display = showDot ? "" : "none"; cell.dotOn = showDot; }
+        var showRing = isTarget && !!code;
+        if (cell.ringOn !== showRing) { cell.ring.style.display = showRing ? "" : "none"; cell.ringOn = showRing; }
       }
     }
-    container.innerHTML = html;
   }
 
   function paintCoords(filesEl, ranksEl, flip) {
+    if (filesEl && filesEl._ykxFlip === !!flip && filesEl.innerHTML) { return; }
+    if (filesEl) { filesEl._ykxFlip = !!flip; }
     var f = "", rk = "";
     for (var i = 0; i < 8; i++) {
       f += "<span>" + "abcdefgh".charAt(flip ? 7 - i : i) + "</span>";
