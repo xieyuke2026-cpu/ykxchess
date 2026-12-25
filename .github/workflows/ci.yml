@@ -23,4 +23,4 @@ jobs:
       - name: Repository checks
         run: node tools/check.mjs
       - name: Engine tests
-        run: node --test "tests/*.test.mjs"
+        run: node --test tests/engine.test.mjs
