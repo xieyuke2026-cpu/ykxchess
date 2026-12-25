@@ -1,7 +1,7 @@
 {
   "name": "ykx-chess",
-  "version": "1.0.0",
-  "description": "Dependency-free browser chess app with a hand-written engine: play vs AI, endgame training, game review, FEN/PGN.",
+  "version": "1.1.0",
+  "description": "Browser chess app with a hand-written engine and optional Cloudflare backend: play vs AI, endgame training, game review, FEN/PGN, cloud accounts.",
   "license": "MIT",
   "author": "y=kx",
   "homepage": "https://xieyuke2026-cpu.github.io/ykxchess/",
@@ -22,6 +22,6 @@
     "build": "node tools/build.mjs",
     "check": "node tools/check.mjs && node tools/build.mjs --check",
     "start": "node tools/serve.mjs",
-    "test": "node --test tests/engine.test.mjs"
+    "test": "node --test tests/engine.test.mjs tests/api.test.mjs"
   }
 }

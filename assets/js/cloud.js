@@ -1,0 +1,262 @@
+/* ==========================================================================
+   Cloud：云端账号与数据同步（Cloudflare Pages Functions + D1）
+   - 后端可用时账号注册/登录走云端，数据（设置/战绩/对局库）自动同步；
+   - 后端不可用（GitHub Pages 镜像、file://、断网）时静默回退本地账号；
+   - 本地永远先存 localStorage，云端同步是异步的，断网不影响游玩，
+     恢复联网后下一次保存会自动补推。
+   ========================================================================== */
+(function () {
+  "use strict";
+
+  var TOKEN_KEY = "ykx-chess.cloud.token";
+  var META_KEY = "ykx-chess.cloud.meta";
+
+  /* 接口地址：部署在 Cloudflare Pages 时用同源 /api；
+     其他地方（GitHub Pages 等）指向正式站的接口。 */
+  function apiBase() {
+    var host = window.location.hostname || "";
+    if (/\.pages\.dev$/.test(host) || host === "localhost" || host === "127.0.0.1") {
+      return "";
+    }
+    return "https://ykx-chess.pages.dev";
+  }
+
+  var state = {
+    available: null, /* null=未探测 true=后端可用 false=不可用 */
+    username: null,
+    version: 0,
+    lastSyncAt: null,
+    syncing: false,
+    dirty: false,
+    error: null
+  };
+
+  var listeners = [];
+  function emit() {
+    listeners.forEach(function (fn) {
+      try { fn(state); } catch (e) { /* 监听器出错不影响同步 */ }
+    });
+  }
+
+  function lsGet(k) {
+    try { return window.localStorage.getItem(k); } catch (e) { return null; }
+  }
+  function lsSet(k, v) {
+    try {
+      if (v === null) { window.localStorage.removeItem(k); }
+      else { window.localStorage.setItem(k, v); }
+    } catch (e) { /* 隐私模式忽略 */ }
+  }
+
+  function token() { return lsGet(TOKEN_KEY); }
+
+  function saveMeta() {
+    lsSet(META_KEY, JSON.stringify({
+      username: state.username,
+      version: state.version,
+      lastSyncAt: state.lastSyncAt
+    }));
+  }
+
+  function loadMeta() {
+    try {
+      var meta = JSON.parse(lsGet(META_KEY) || "null");
+      if (meta && token()) {
+        state.username = meta.username || null;
+        state.version = meta.version || 0;
+        state.lastSyncAt = meta.lastSyncAt || null;
+      }
+    } catch (e) { /* 损坏则忽略 */ }
+  }
+
+  function request(path, options) {
+    options = options || {};
+    var headers = { "Content-Type": "application/json" };
+    if (token()) { headers.Authorization = "Bearer " + token(); }
+    return fetch(apiBase() + path, {
+      method: options.method || "GET",
+      headers: headers,
+      body: options.body ? JSON.stringify(options.body) : undefined
+    }).then(function (res) {
+      return res.json().catch(function () { return { ok: false, error: "服务器响应异常" }; })
+        .then(function (data) {
+          data._status = res.status;
+          return data;
+        });
+    });
+  }
+
+  /** 探测后端是否可用（结果缓存，force 可重探） */
+  function probe(force) {
+    if (state.available !== null && !force) {
+      return Promise.resolve(state.available);
+    }
+    if (!window.fetch || window.location.protocol === "file:") {
+      state.available = false;
+      emit();
+      return Promise.resolve(false);
+    }
+    return request("/api/health")
+      .then(function (data) {
+        state.available = Boolean(data.ok && data.db);
+        emit();
+        return state.available;
+      })
+      .catch(function () {
+        state.available = false;
+        emit();
+        return false;
+      });
+  }
+
+  function adoptSession(data) {
+    lsSet(TOKEN_KEY, data.token);
+    state.username = data.user.username;
+    state.version = data.version || 0;
+    state.error = null;
+    Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt);
+    if (data.data) {
+      Store.applySnapshot(data.data);
+      state.lastSyncAt = Date.now();
+      saveMeta();
+      emit();
+      return Promise.resolve({ ok: true, user: Store.currentUser() });
+    }
+    /* 云端还没有数据：把本机现有进度上传，作为云端初始数据 */
+    saveMeta();
+    return push(true).then(function () {
+      return { ok: true, user: Store.currentUser() };
+    });
+  }
+
+  function register(username, password, confirm, nickname) {
+    if (password !== confirm) {
+      return Promise.resolve({ ok: false, error: "两次输入的密码不一致" });
+    }
+    return request("/api/auth/register", {
+      method: "POST",
+      body: { username: username, password: password, nickname: nickname }
+    }).then(function (data) {
+      if (!data.ok) { return { ok: false, error: data.error || "注册失败" }; }
+      return adoptSession(data);
+    }).catch(function () {
+      return { ok: false, error: "连不上后端，请检查网络" };
+    });
+  }
+
+  function login(username, password) {
+    return request("/api/auth/login", {
+      method: "POST",
+      body: { username: username, password: password }
+    }).then(function (data) {
+      if (!data.ok) { return { ok: false, error: data.error || "登录失败" }; }
+      return adoptSession(data);
+    }).catch(function () {
+      return { ok: false, error: "连不上后端，请检查网络" };
+    });
+  }
+
+  function logout() {
+    var done = function () {
+      lsSet(TOKEN_KEY, null);
+      lsSet(META_KEY, null);
+      state.username = null;
+      state.version = 0;
+      state.lastSyncAt = null;
+      state.dirty = false;
+      emit();
+    };
+    if (!token()) { done(); return Promise.resolve(); }
+    return request("/api/auth/logout", { method: "POST" })
+      .then(done)
+      .catch(done);
+  }
+
+  /** 启动时恢复会话：拉取云端最新数据合并进本地 */
+  function restore() {
+    loadMeta();
+    if (!token()) { return Promise.resolve(false); }
+    return probe().then(function (available) {
+      if (!available) { return false; }
+      return request("/api/me").then(function (data) {
+        if (!data.ok) {
+          if (data._status === 401) { return logout().then(function () { return false; }); }
+          return false;
+        }
+        state.username = data.user.username;
+        state.version = data.version || 0;
+        Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt);
+        if (data.data) {
+          Store.applySnapshot(data.data);
+        }
+        state.lastSyncAt = Date.now();
+        saveMeta();
+        emit();
+        return true;
+      }).catch(function () { return false; });
+    });
+  }
+
+  var pushTimer = null;
+  function schedulePush() {
+    if (!token() || !state.username) { return; }
+    state.dirty = true;
+    emit();
+    if (pushTimer) { clearTimeout(pushTimer); }
+    pushTimer = setTimeout(function () { push(false); }, 2000);
+  }
+
+  function push(force) {
+    if (!token() || !state.username) { return Promise.resolve(false); }
+    if (state.syncing && !force) { return Promise.resolve(false); }
+    state.syncing = true;
+    emit();
+    return request("/api/data", {
+      method: "PUT",
+      body: { data: Store.snapshot(), version: state.version }
+    }).then(function (data) {
+      state.syncing = false;
+      if (data.ok) {
+        state.version = data.version;
+        state.lastSyncAt = Date.now();
+        state.dirty = false;
+        state.error = null;
+        saveMeta();
+        emit();
+        return true;
+      }
+      if (data.conflict) {
+        /* 其他设备先更新了：合并云端数据后重试一次 */
+        state.version = data.version || 0;
+        if (data.data) { Store.applySnapshot(data.data); }
+        emit();
+        return push(true);
+      }
+      state.error = data.error || "同步失败";
+      emit();
+      return false;
+    }).catch(function () {
+      state.syncing = false;
+      state.error = "离线，联网后自动同步";
+      emit();
+      return false;
+    });
+  }
+
+  Store.setPersistHook(schedulePush);
+
+  window.Cloud = {
+    get state() { return state; },
+    get loggedIn() { return Boolean(token() && state.username); },
+    probe: probe,
+    register: register,
+    login: login,
+    logout: logout,
+    restore: restore,
+    pushNow: function () { return push(true); },
+    onChange: function (fn) { listeners.push(fn); }
+  };
+
+  loadMeta();
+  restore();
+})();

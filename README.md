@@ -3,9 +3,9 @@
 [![CI](https://github.com/xieyuke2026-cpu/ykxchess/actions/workflows/ci.yml/badge.svg)](https://github.com/xieyuke2026-cpu/ykxchess/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**ykx-chess** 是一个纯前端的国际象棋应用，带自研引擎。没有后端、没有构建步骤、没有第三方 JS 依赖：打开网页就能下棋，所有计算都在你的浏览器本地完成。
+**ykx-chess** 是一个国际象棋网页应用，带自研引擎。没有构建步骤、没有第三方 JS 依赖：打开网页就能下棋，所有对局计算都在你的浏览器本地完成；部署到 Cloudflare 时带一个可选后端（Pages Functions + D1），账号、战绩与对局库可同步到云端，连不上后端时自动回退本地账号。
 
-**在线游玩：** https://xieyuke2026-cpu.github.io/ykxchess/
+**在线游玩：** https://xieyuke2026-cpu.github.io/ykxchess/（云端账号版部署见 [DEPLOY.md](DEPLOY.md)）
 
 > A dependency-free, browser-based chess app with a hand-written engine:
 > play vs AI (5 levels) or a friend, train basic endgames, review games with
@@ -21,7 +21,7 @@
 - **复盘**：逐步回看任意一步，引擎逐着评分并分类（好着 / 错着 / 漏着等）
 - **AI 测试台**：FEN 装载、自定义深度/时限搜索、perft 自测、引擎自我对弈、对局库
 - **FEN / PGN**：导入导出，PGN 可直接粘贴导入复盘
-- **本地账号与战绩**：注册/登录、本地 ELO、胜负统计、对局库自动存档（仅保存在本机浏览器）
+- **账号与战绩**：注册/登录、ELO、胜负统计、对局库自动存档；云端部署时同步到 D1 数据库，换设备登录即可恢复，离线自动回退本地
 - **外观**：5 种棋盘材质、7 套棋子、深色模式、头像选择、字号与面板透明度
 - **单文件版**：[ykx-chess.html](ykx-chess.html) 是零依赖单文件版本，下载后双击即可离线游玩
 
@@ -64,14 +64,17 @@ assets/
   js/engine.js          自研引擎（唯一真值来源）
   js/engine-src.js      生成文件：引擎源码字符串（Worker 用）
   js/engine-client.js   Worker 客户端（失败时回退主线程）
-  js/store.js           本地设置 / 账号 / 对局库
+  js/store.js           设置 / 账号 / 对局库（本地优先）
+  js/cloud.js           云端账号与数据同步（连不上后端时回退本地）
   js/ui.js              棋盘绘制与通用 UI 工具
   js/icons.js           Lucide 图标（内联 SVG）
   js/content.js         生成文件：算法文档嵌入
   pieces/ avatars/ textures/ fonts/   素材（授权见 ATTRIBUTIONS.md）
 docs/                   算法说明与架构文档
 tools/                  构建 / 检查 / 本地服务器脚本
-tests/                  引擎测试
+functions/api/          后端接口（Cloudflare Pages Functions）
+db/schema.sql           D1 表结构
+tests/                  引擎与接口测试
 ```
 
 ## 许可证

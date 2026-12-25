@@ -1,6 +1,7 @@
 /* ==========================================================================
-   Store：本地设置 / 账号 / 对局库 / 开局热迁移记录
-   说明：数据仅保存在本机浏览器（localStorage），账号为本地模拟账号，不联网。
+   Store：设置 / 账号 / 对局库 / 开局热迁移记录
+   说明：数据先保存在本机浏览器（localStorage）；登录云端账号后由 cloud.js
+   同步到 Cloudflare D1。未登录云端时账号为本地模拟账号，不联网。
    ========================================================================== */
 (function () {
   "use strict";
@@ -181,6 +182,8 @@
     state.heat = data.heat && typeof data.heat === "object" ? data.heat : {};
   }
 
+  var persistHook = null;
+
   function persist() {
     try {
       LS.setItem(KEY, JSON.stringify({
@@ -191,6 +194,7 @@
         heat: state.heat
       }));
     } catch (e) { /* 配额或隐私模式：忽略，仅内存生效 */ }
+    if (persistHook) { persistHook(); }
   }
 
   function themeById(id) {
@@ -272,6 +276,7 @@
   function login(username, password) {
     var u = userByName(username);
     if (!u) { return { ok: false, error: "账号不存在，请先注册" }; }
+    if (u.pass === "cloud") { return { ok: false, error: "这是云端账号，当前连不上后端，稍后再试" }; }
     if (u.pass !== hashPassword(password, u.salt)) { return { ok: false, error: "密码错误" }; }
     state.currentUser = u.username;
     persist();
@@ -367,6 +372,81 @@
     return { ok: true };
   }
 
+  /* ---------------- 云端同步快照（cloud.js 用） ---------------- */
+
+  /** 打包当前账号的数据用于上传云端（不含任何密码信息） */
+  function snapshot() {
+    var u = current();
+    return {
+      settings: state.settings,
+      profile: u ? {
+        nickname: u.nickname,
+        elo: u.elo,
+        avatarIndex: u.avatarIndex,
+        stats: u.stats
+      } : null,
+      gameLib: state.gameLib.slice(0, 60),
+      heat: state.heat
+    };
+  }
+
+  /** 把云端数据合并进本地：设置/战绩以云端为准，对局库按 id 取并集 */
+  function applySnapshot(data) {
+    if (!data || typeof data !== "object") { return; }
+    if (data.settings) {
+      state.settings = Object.assign({}, DEFAULT_SETTINGS, data.settings);
+    }
+    var u = current();
+    if (u && data.profile) {
+      if (data.profile.nickname) { u.nickname = data.profile.nickname; }
+      if (typeof data.profile.elo === "number") { u.elo = data.profile.elo; }
+      if (typeof data.profile.avatarIndex === "number") { u.avatarIndex = data.profile.avatarIndex; }
+      if (data.profile.stats) { u.stats = data.profile.stats; }
+    }
+    if (Array.isArray(data.gameLib)) {
+      var seen = {};
+      var merged = [];
+      state.gameLib.concat(data.gameLib).forEach(function (g) {
+        var id = g && g.id ? g.id : null;
+        if (id && seen[id]) { return; }
+        if (id) { seen[id] = true; }
+        merged.push(g);
+      });
+      merged.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+      state.gameLib = merged.slice(0, 60);
+    }
+    if (data.heat && typeof data.heat === "object") {
+      Object.keys(data.heat).forEach(function (k) {
+        state.heat[k] = Math.max(state.heat[k] || 0, data.heat[k] || 0);
+      });
+    }
+    persist();
+    applyTheme();
+  }
+
+  /** 云端登录后在本机建一个镜像账号记录（无本地密码，pass 标记为 cloud） */
+  function ensureCloudUser(username, nickname, createdAt) {
+    var u = userByName(username);
+    if (!u) {
+      u = {
+        username: username,
+        nickname: nickname || username,
+        salt: "cloud",
+        pass: "cloud",
+        elo: 1200,
+        avatarIndex: state.users.length % AVATAR_CODEPOINTS.length,
+        createdAt: createdAt || Date.now(),
+        stats: { games: 0, wins: 0, losses: 0, draws: 0 }
+      };
+      state.users.push(u);
+    } else if (nickname) {
+      u.nickname = nickname;
+    }
+    state.currentUser = u.username;
+    persist();
+    return u;
+  }
+
   /* ---------------- 导出 ---------------- */
 
   readAll();
@@ -422,6 +502,10 @@
     clearAll: clearAll,
     exportSettings: exportSettings,
     importSettings: importSettings,
+    snapshot: snapshot,
+    applySnapshot: applySnapshot,
+    ensureCloudUser: ensureCloudUser,
+    setPersistHook: function (fn) { persistHook = fn; },
     sha256: sha256
   };
 })();

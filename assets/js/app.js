@@ -355,8 +355,8 @@
     }).join("");
     var user = Store.currentUser();
     el("sideMenuFoot").textContent = user
-      ? user.nickname + " · 本地 ELO " + user.elo
-      : "ykx-chess · 数据仅保存在本机";
+      ? user.nickname + " · ELO " + user.elo
+      : "ykx-chess";
     hydrate();
   }
 
@@ -425,7 +425,7 @@
              (g.playerSide === "black" && g.result === "0-1");
     }).length;
     el("homeStats").innerHTML = [
-      { k: "本地账号", v: user ? user.nickname : "未登录", d: user ? "ELO " + user.elo : "登录后记录战绩" },
+      { k: "账号", v: user ? user.nickname : "未登录", d: user ? "ELO " + user.elo : "登录后记录战绩" },
       { k: "已存对局", v: String(lib.length), d: "胜 " + wins + " 局（对局库）" },
       { k: "开局热记录", v: String(Store.heatCount()), d: "局面访问计数" },
       { k: "引擎模式", v: EC.mode === "worker" ? "Worker" : "主线程", d: "计算不阻塞界面" }
@@ -1325,7 +1325,7 @@
       '<div><div class="field-label">分析时限</div>' + UI.stepper("setTime", s.analysisTimeMs, 200, 30000, 200, "ms") + "</div>" +
       "</div></div></div>" +
       '<div class="panel"><div class="sec"><h3>数据管理</h3>' +
-      '<p class="dim">设置、账号与对局库只保存在本机浏览器（localStorage），不会上传。</p>' +
+      '<p class="dim">数据先保存在本机浏览器；登录云端账号后，设置、战绩与对局库会自动同步到云端。</p>' +
       '<div class="btn-group" style="margin-top:10px">' +
       '<button class="btn" id="dataExport">' + icon("download") + "<span>导出设置 JSON</span></button>" +
       '<button class="btn" id="dataImportBtn">' + icon("upload") + "<span>导入设置</span></button>" +
@@ -1428,6 +1428,21 @@
 
   /* ================= 账号 ================= */
 
+  function cloudStatusText() {
+    if (!window.Cloud) { return "本地账号：数据只保存在本机浏览器。"; }
+    var cs = Cloud.state;
+    if (!Cloud.loggedIn) {
+      return cs.available
+        ? "云端后端已连接：登录后设置、战绩与对局库会同步到云端。"
+        : "本地账号：数据只保存在本机浏览器（当前连不上云端后端）。";
+    }
+    if (cs.syncing) { return "云端账号 @" + cs.username + " · 同步中…"; }
+    if (cs.error) { return "云端账号 @" + cs.username + " · " + cs.error; }
+    if (cs.dirty) { return "云端账号 @" + cs.username + " · 有改动待同步"; }
+    return "云端账号 @" + cs.username + " · 已同步" +
+      (cs.lastSyncAt ? "（" + UI.fmtTime(cs.lastSyncAt) + "）" : "");
+  }
+
   function renderAccount() {
     var user = Store.currentUser();
     var body = el("accountBody");
@@ -1440,20 +1455,36 @@
         "<div><h3>" + esc(user.nickname) + '</h3><p class="dim">@' + esc(user.username) +
         " · 注册于 " + esc(UI.fmtTime(user.createdAt)) + "</p></div></div>" +
         '<div class="stat-row">' +
-        '<div class="stat-card"><div class="k">本地 ELO</div><div class="v">' + user.elo + '</div><div class="d">与 AI 对局结算</div></div>' +
+        '<div class="stat-card"><div class="k">ELO</div><div class="v">' + user.elo + '</div><div class="d">与 AI 对局结算</div></div>' +
         '<div class="stat-card"><div class="k">总局数</div><div class="v">' + st.games + '</div><div class="d">胜 ' + st.wins + " · 负 " + st.losses + " · 和 " + st.draws + "</div></div>" +
         '<div class="stat-card"><div class="k">得分率</div><div class="v">' + winRate + '%</div><div class="d">胜 + 半和</div></div>' +
         "</div>" +
-        '<div class="btn-group" style="margin-top:14px">' +
+        '<p class="dim" id="cloudStatus" style="margin-top:12px">' + esc(cloudStatusText()) + "</p>" +
+        '<div class="btn-group" style="margin-top:10px">' +
         '<button class="btn primary" id="acctPlay">' + icon("swords") + "<span>开始对局</span></button>" +
+        (window.Cloud && Cloud.loggedIn
+          ? '<button class="btn" id="acctSync">' + icon("refresh-cw") + "<span>立即同步</span></button>"
+          : "") +
         '<button class="btn" id="acctLogout">' + icon("log-out") + "<span>退出登录</span></button></div></div>";
       hydrate();
       el("acctPlay").addEventListener("click", function () { go("game"); });
+      if (el("acctSync")) {
+        el("acctSync").addEventListener("click", function () {
+          Cloud.pushNow().then(function (ok) {
+            UI.toast(ok ? "已同步到云端" : "同步失败，联网后会自动重试");
+            if (el("cloudStatus")) { el("cloudStatus").textContent = cloudStatusText(); }
+          });
+        });
+      }
       el("acctLogout").addEventListener("click", function () {
-        Store.logout();
-        renderAccount();
-        renderAcctChip();
-        UI.toast("已退出登录");
+        var finish = function () {
+          Store.logout();
+          renderAccount();
+          renderAcctChip();
+          UI.toast("已退出登录");
+        };
+        if (window.Cloud && Cloud.loggedIn) { Cloud.logout().then(finish); }
+        else { finish(); }
       });
       return;
     }
@@ -1472,7 +1503,7 @@
       '<div class="field" id="authConfirmField" hidden><div class="field-label">确认密码</div>' +
       '<input class="input" id="authConfirm" type="password" autocomplete="new-password" /></div>' +
       '<button class="btn primary block lg" id="authSubmit">登录</button>' +
-      '<p class="dim" style="margin-top:10px">本地模拟账号：密码以加盐 SHA-256 保存在本机浏览器，不联网、不上传。换设备或清缓存后账号不存在。</p>' +
+      '<p class="dim" id="authNote" style="margin-top:10px">正在检测云端后端…</p>' +
       "</div>";
     hydrate();
     var mode = "login";
@@ -1487,17 +1518,48 @@
     }
     el("authTabLogin").addEventListener("click", function () { setMode("login"); });
     el("authTabRegister").addEventListener("click", function () { setMode("register"); });
+    if (window.Cloud) {
+      Cloud.probe().then(function (available) {
+        if (!el("authNote")) { return; }
+        el("authNote").textContent = available
+          ? "云端账号：注册后设置、战绩与对局库会同步到云端，换设备登录即可恢复。密码至少 6 位，忘记密码无法找回，请记牢。"
+          : "当前连不上云端后端，将使用本地账号：数据只保存在本机浏览器，换设备或清缓存后账号不存在。";
+        if (available) { el("authPass").placeholder = "至少 6 位"; }
+      });
+    }
     function submit() {
-      var res = mode === "login"
-        ? Store.login(el("authUser").value, el("authPass").value)
-        : Store.register(el("authUser").value, el("authPass").value, el("authConfirm").value, el("authNick").value);
-      if (!res.ok) {
-        el("authMsg").innerHTML = '<div class="form-msg err">' + esc(res.error) + "</div>";
-        return;
+      var username = el("authUser").value;
+      var password = el("authPass").value;
+      var confirm = el("authConfirm").value;
+      var nickname = el("authNick").value;
+      var btn = el("authSubmit");
+      btn.disabled = true;
+      var finish = function (res) {
+        btn.disabled = false;
+        if (!res.ok) {
+          el("authMsg").innerHTML = '<div class="form-msg err">' + esc(res.error) + "</div>";
+          return;
+        }
+        UI.toast(mode === "login" ? "欢迎回来，" + res.user.nickname : "注册成功，" + res.user.nickname);
+        renderAccount();
+        renderAcctChip();
+      };
+      var local = function () {
+        return mode === "login"
+          ? Store.login(username, password)
+          : Store.register(username, password, confirm, nickname);
+      };
+      if (window.Cloud) {
+        Cloud.probe().then(function (available) {
+          if (!available) { finish(local()); return; }
+          var pending = mode === "login"
+            ? Cloud.login(username, password)
+            : Cloud.register(username, password, confirm, nickname);
+          pending.then(finish);
+        });
+      } else {
+        finish(local());
       }
-      UI.toast(mode === "login" ? "欢迎回来，" + res.user.nickname : "注册成功，" + res.user.nickname);
-      renderAccount();
-      renderAcctChip();
     }
     el("authSubmit").addEventListener("click", submit);
     ["authUser", "authPass", "authConfirm"].forEach(function (id) {
@@ -1511,6 +1573,11 @@
 
   function init() {
     Store.applyTheme();
+    if (window.Cloud) {
+      Cloud.onChange(function () {
+        if (el("cloudStatus")) { el("cloudStatus").textContent = cloudStatusText(); }
+      });
+    }
     el("menuBtn").addEventListener("click", function () { openMenu(true); });
     el("menuClose").addEventListener("click", function () { openMenu(false); });
     el("menuOverlay").addEventListener("click", function () { openMenu(false); });
