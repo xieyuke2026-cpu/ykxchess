@@ -367,12 +367,14 @@
   }
 
   function go(route) {
+    if (route === "game" && !S.game) { route = "setup"; }
     S.route = route;
     UI.qsa(".page").forEach(function (p) {
       p.classList.toggle("active", p.getAttribute("data-page") === route);
     });
     openMenu(false);
     if (route === "home") { renderHome(); }
+    if (route === "setup") { renderSetup(); }
     if (route === "game") { renderGame(); }
     if (route === "endgame") { renderEndgame(); }
     if (route === "aiinfo") { renderAiInfo(); }
@@ -415,7 +417,8 @@
         var c = cards[Number(btn.getAttribute("data-home-card"))];
         if (c.mode) {
           S.setup.mode = c.mode;
-          newGame({ mode: c.mode });
+          go("setup");
+          return;
         }
         go(c.route);
       });
@@ -439,31 +442,37 @@
   /* ================= 渲染：对局 ================= */
 
   function renderSetup() {
-    var g = S.game;
-    var mode = g ? g.mode : S.setup.mode;
-    var side = g ? g.playerSide : S.setup.side;
-    var diff = g ? g.difficulty : S.setup.difficulty;
-    var minutes = g ? g.timeMinutes : S.setup.timeMinutes;
+    var mode = S.setup.mode;
     var diffItems = difficultyList().map(function (d) {
       return { id: d.index, label: d.label, sub: "深度 " + d.depth };
     });
-    el("setupPanel").innerHTML =
-      '<div class="setup-title">' +
-      (mode === "pvp" ? "双人对战" : mode === "endgame" ? "残局训练" : "人机对战") + "</div>" +
-      '<div class="setup-sub">选好模式、执子、难度与时限，点「开始新对局」生效。当前对局不会被打断。</div>' +
-      '<div class="setup-grid">' +
+    var html =
+      '<div class="setup-title">' + (mode === "pvp" ? "双人对战" : "人机对战") + "</div>" +
+      '<div class="setup-sub">' +
+      (mode === "pvp"
+        ? "两个人轮流在同一块棋盘上走子，选好时限后开始。"
+        : "选好执子、难度与时限，点「开始对局」进入棋盘。") +
+      "</div>" +
+      '<div class="setup-grid setup-grid-single">' +
       '<div><div class="field-label">模式</div>' + UI.chipRow("mode", [
         { id: "pve", label: "人机对战" }, { id: "pvp", label: "双人对战" }
-      ], mode) + "</div>" +
-      '<div><div class="field-label">执子（人机）</div>' + UI.chipRow("side", [
-        { id: "white", label: "执白" }, { id: "black", label: "执黑" }, { id: "random", label: "随机" }
-      ], side) + "</div>" +
-      '<div><div class="field-label">AI 难度</div>' + UI.chipRow("difficulty", diffItems, diff) + "</div>" +
-      '<div><div class="field-label">时限</div>' + UI.chipRow("time", Store.TIME_OPTIONS, minutes) + "</div>" +
+      ], mode) + "</div>";
+    if (mode === "pve") {
+      html +=
+        '<div><div class="field-label">执子</div>' + UI.chipRow("side", [
+          { id: "white", label: "执白" }, { id: "black", label: "执黑" }, { id: "random", label: "随机" }
+        ], S.setup.side) + "</div>" +
+        '<div><div class="field-label">AI 难度</div>' + UI.chipRow("difficulty", diffItems, S.setup.difficulty) + "</div>";
+    }
+    html +=
+      '<div><div class="field-label">时限</div>' + UI.chipRow("time", Store.TIME_OPTIONS, S.setup.timeMinutes) + "</div>" +
       "</div>" +
-      '<div class="setup-foot"><button class="btn primary" id="startGameBtn">' + icon("play") +
-      "<span>开始新对局</span></button>" +
-      '<span class="dim">单文件版：<a href="ykx-chess.html">ykx-chess.html</a></span></div>';
+      '<button class="btn primary setup-start" id="startGameBtn">' + icon("play") +
+      "<span>开始对局</span></button>" +
+      '<div class="setup-foot"><button class="btn ghost" id="setupBackBtn">' + icon("arrow-left") +
+      "<span>返回首页</span></button>" +
+      "</div>";
+    el("setupPanel").innerHTML = html;
     UI.qsa("[data-chip]", el("setupPanel")).forEach(function (chip) {
       chip.addEventListener("click", function () {
         var name = chip.getAttribute("data-chip");
@@ -477,7 +486,52 @@
     });
     el("startGameBtn").addEventListener("click", function () {
       newGame({ mode: S.setup.mode, side: S.setup.side, difficulty: S.setup.difficulty, timeMinutes: S.setup.timeMinutes });
+      go("game");
     });
+    el("setupBackBtn").addEventListener("click", function () { go("home"); });
+    hydrate();
+  }
+
+  function restartGame() {
+    var g = S.game;
+    if (!g) { go("setup"); return; }
+    newGame({
+      mode: g.mode,
+      side: g.playerSide,
+      difficulty: g.difficulty,
+      timeMinutes: g.timeMinutes,
+      fen: g.startFen || undefined,
+      endgameType: g.endgameType || undefined
+    });
+  }
+
+  function renderGameHead() {
+    var g = S.game;
+    var head = el("gameHead");
+    if (!g || !head) { return; }
+    var timeLabel = g.timeMinutes > 0 ? g.timeMinutes + " 分钟" : "不限时";
+    var summary = g.mode === "pvp"
+      ? "双人对战 · " + timeLabel
+      : g.mode === "endgame"
+        ? "残局训练 · " + (g.endgameType || "")
+        : "人机对战 · " + difficultyLabel(g.difficulty) + " · 执" +
+          (g.playerSide === "white" ? "白" : "黑") + " · " + timeLabel;
+    head.innerHTML =
+      '<span class="game-head-summary">' + esc(summary) + "</span>" +
+      '<span class="game-head-actions">' +
+      '<button class="btn ghost" id="headSetupBtn">' + icon("sliders-horizontal") + "<span>重新设置</span></button>" +
+      '<button class="btn ghost" id="headRestartBtn">' + icon("refresh-cw") + "<span>再来一局</span></button>" +
+      "</span>";
+    el("headSetupBtn").addEventListener("click", function () {
+      if (g.mode === "pve" || g.mode === "pvp") {
+        S.setup.mode = g.mode;
+        S.setup.side = g.playerSide;
+        S.setup.difficulty = g.difficulty;
+        S.setup.timeMinutes = g.timeMinutes;
+      }
+      go("setup");
+    });
+    el("headRestartBtn").addEventListener("click", restartGame);
     hydrate();
   }
 
@@ -610,7 +664,7 @@
     var g = S.game;
     var live = g && (g.viewPly === null || g.viewPly === undefined);
     var buttons = [
-      { id: "actNew", ico: "refresh-cw", label: "新对局" },
+      { id: "actNew", ico: "refresh-cw", label: "再来一局" },
       { id: "actUndo", ico: "undo-2", label: "悔棋", disabled: !g || g.records.length === 0 || g.aiBusy },
       { id: "actHint", ico: "lightbulb", label: "提示", disabled: !g || !!g.result || g.aiBusy || !live },
       { id: "actFlip", ico: "repeat-2", label: "翻转" },
@@ -629,9 +683,7 @@
     hydrate();
     function on(id, fn) { var n = el(id); if (n) { n.addEventListener("click", fn); } }
     on("actLive", function () { g.viewPly = null; renderGame(); });
-    on("actNew", function () {
-      newGame({ mode: S.setup.mode, side: S.setup.side, difficulty: S.setup.difficulty, timeMinutes: S.setup.timeMinutes });
-    });
+    on("actNew", restartGame);
     on("actUndo", undoMove);
     on("actHint", requestHint);
     on("actFlip", function () {
@@ -648,11 +700,8 @@
   }
 
   function renderGame() {
-    if (!S.game) {
-      newGame({ mode: S.setup.mode, side: S.setup.side, difficulty: S.setup.difficulty, timeMinutes: S.setup.timeMinutes });
-      return;
-    }
-    renderSetup();
+    if (!S.game) { go("setup"); return; }
+    renderGameHead();
     renderStatusBar();
     setThinking(S.game.aiBusy, S.game.aiBusy ? "AI 思考中" : null);
     renderBoardOnly();
@@ -1338,7 +1387,6 @@
       '<div class="panel"><div class="sec"><h3>关于</h3>' +
       UI.kv("项目", "ykx-chess") +
       UI.kv("引擎模式", EC.mode === "worker" ? "Web Worker" : "主线程（兜底）") +
-      UI.kv("单文件版", '<a href="ykx-chess.html">ykx-chess.html</a>') +
       '<p class="dim">素材授权见仓库 ATTRIBUTIONS.md；代码采用 MIT 许可证。</p>' +
       "</div></div>";
     hydrate();
@@ -1614,7 +1662,6 @@
         onSquare(r, c);
       }
     });
-    newGame({ mode: S.setup.mode, side: S.setup.side, difficulty: S.setup.difficulty, timeMinutes: S.setup.timeMinutes });
     go("home");
   }
 

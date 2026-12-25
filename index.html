@@ -46,11 +46,18 @@
       </div>
     </section>
 
+    <!-- 对局设置：选好模式、执子、难度与时限后进入对局 -->
+    <section class="page" data-page="setup">
+      <div class="page-inner narrow">
+        <div class="panel setup-panel" id="setupPanel"></div>
+      </div>
+    </section>
+
     <!-- 对局 -->
     <section class="page" data-page="game">
       <div class="game-layout">
         <div class="game-main">
-          <div class="panel setup-panel" id="setupPanel"></div>
+          <div class="game-head" id="gameHead"></div>
 
           <!-- 状态条：固定高度，内容变化不引起位移 -->
           <div class="status-bar" id="statusBar">
