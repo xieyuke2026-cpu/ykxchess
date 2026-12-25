@@ -1,0 +1,33 @@
+# ===== macOS =====
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
+
+# ===== Xcode =====
+xcuserdata/
+*.xcuserstate
+*.xcuserdatad/
+DerivedData/
+build/
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM
+*.dSYM.zip
+
+# ===== 依赖 =====
+node_modules/
+Pods/
+.swiftpm/
+
+# ===== 构建产物 =====
+构建产物/
+
+# ===== 日志与历史备份 =====
+日志/
+备份/
+
+# ===== 工具运行状态 =====
+.superpowers/

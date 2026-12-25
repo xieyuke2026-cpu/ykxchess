@@ -1,0 +1,392 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		65780A49B390A7CFB18AD35C /* ChessMarvisApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 421196EE6B56D5CFDCA201D2 /* ChessMarvisApp.swift */; };
+		539FEFA840D7C1456F2202CE /* GameSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4639D1524D3683422E28262D /* GameSession.swift */; };
+		F86673D3BEABB8E14AA286C9 /* SoundEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0554D88F04F0B181E9018559 /* SoundEngine.swift */; };
+		C8BE08E6DA3E43C0AF024835 /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F465360E431D27B91009682 /* Store.swift */; };
+		0AB0D861B323578333155438 /* ChessAI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 755E6072462B0F44D7CD5816 /* ChessAI.swift */; };
+		39BF5F3D5C2C8C7B98D9CEC1 /* ChessCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0386BFBD65F2BE927CB4305 /* ChessCore.swift */; };
+		5F0FF2F274AD4392580FBF07 /* EvalTables.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EB3FBAC7F98234B3F8FAF54 /* EvalTables.swift */; };
+		F73C984912CC910011C66778 /* OpeningBook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D24AA5DC7F0F2E21D67C398 /* OpeningBook.swift */; };
+		C132C504DD165C0E95EA857B /* Verifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C2F678C8796F3F8EB159C1 /* Verifier.swift */; };
+		C3821A89987DE9F120D1E75C /* AIInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AEAC05DC28014F8A0499558 /* AIInfoView.swift */; };
+		E7EC32A66E3E895AB7C0356B /* AITestView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C95A85E7737E1D599414EC21 /* AITestView.swift */; };
+		0F555238F9D5E76EAF31CFC1 /* AccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2289BC68F560FEF4930A3723 /* AccountView.swift */; };
+		2B121FE531E5655C62E4BBCF /* BoardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB972A8D5953EE27C56C1DFB /* BoardView.swift */; };
+		C5F995841BC366B8955EA5D8 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6523EBE5719A3730162034B1 /* Components.swift */; };
+		ECA5B04598EFBD278CD2ABB1 /* GameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D8D231E5999B6273233EFD5 /* GameView.swift */; };
+		E87E7855AB782E70CFC5980A /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB6CF0302716D86B705C24AF /* RootView.swift */; };
+		794B596BA58B61B129F381D1 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73010795B49FF32A81587BF1 /* SettingsView.swift */; };
+		CA1335CF5974A7DE95B5970C /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3CDEF50172F1E5BA9252D76 /* Theme.swift */; };
+		CEDE6452E66B4016E6EC6A72 /* AIInfo.md in Resources */ = {isa = PBXBuildFile; fileRef = A835E51BA3C58AC5C6A5FC6C /* AIInfo.md */; };
+		50F1077B1572B02E3BD54108 /* Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACC49EE5D6120C82B3506668 /* Controls.swift */; };
+		B4BDF1C822FF44769C1FAF9C /* MaterialKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48816826DDC32006ED69B28B /* MaterialKit.swift */; };
+		A55E700A000000000000B001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A55E700A000000000000F001 /* Assets.xcassets */; };
+		A55E700A000000000000B002 /* Manrope.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A55E700A000000000000F002 /* Manrope.ttf */; };
+		A55E700A000000000000B003 /* Outfit.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A55E700A000000000000F003 /* Outfit.ttf */; };
+		A55E700A000000000000B004 /* NotoSansSymbols2.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A55E700A000000000000F004 /* NotoSansSymbols2.ttf */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		D91517BFBDECE389497A425B /* ChessMarvisNative.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ChessMarvisNative.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		421196EE6B56D5CFDCA201D2 /* ChessMarvisApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChessMarvisApp.swift; sourceTree = "<group>"; };
+		4639D1524D3683422E28262D /* GameSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameSession.swift; sourceTree = "<group>"; };
+		0554D88F04F0B181E9018559 /* SoundEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundEngine.swift; sourceTree = "<group>"; };
+		4F465360E431D27B91009682 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
+		755E6072462B0F44D7CD5816 /* ChessAI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChessAI.swift; sourceTree = "<group>"; };
+		C0386BFBD65F2BE927CB4305 /* ChessCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChessCore.swift; sourceTree = "<group>"; };
+		9EB3FBAC7F98234B3F8FAF54 /* EvalTables.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvalTables.swift; sourceTree = "<group>"; };
+		8D24AA5DC7F0F2E21D67C398 /* OpeningBook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpeningBook.swift; sourceTree = "<group>"; };
+		70C2F678C8796F3F8EB159C1 /* Verifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Verifier.swift; sourceTree = "<group>"; };
+		5AEAC05DC28014F8A0499558 /* AIInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIInfoView.swift; sourceTree = "<group>"; };
+		C95A85E7737E1D599414EC21 /* AITestView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AITestView.swift; sourceTree = "<group>"; };
+		2289BC68F560FEF4930A3723 /* AccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountView.swift; sourceTree = "<group>"; };
+		EB972A8D5953EE27C56C1DFB /* BoardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardView.swift; sourceTree = "<group>"; };
+		6523EBE5719A3730162034B1 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
+		6D8D231E5999B6273233EFD5 /* GameView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameView.swift; sourceTree = "<group>"; };
+		AB6CF0302716D86B705C24AF /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		73010795B49FF32A81587BF1 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		A3CDEF50172F1E5BA9252D76 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		A835E51BA3C58AC5C6A5FC6C /* AIInfo.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = AIInfo.md; sourceTree = "<group>"; };
+		ACC49EE5D6120C82B3506668 /* Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Controls.swift; path = "../UI/Controls.swift"; sourceTree = "<group>"; };
+		48816826DDC32006ED69B28B /* MaterialKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MaterialKit.swift; path = "../UI/MaterialKit.swift"; sourceTree = "<group>"; };
+		A55E700A000000000000F001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = "../Assets.xcassets"; sourceTree = "<group>"; };
+		A55E700A000000000000F002 /* Manrope.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = Manrope.ttf; path = "Manrope.ttf"; sourceTree = "<group>"; };
+		A55E700A000000000000F003 /* Outfit.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = Outfit.ttf; path = "Outfit.ttf"; sourceTree = "<group>"; };
+		A55E700A000000000000F004 /* NotoSansSymbols2.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = NotoSansSymbols2.ttf; path = "NotoSansSymbols2.ttf"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		059DB2086B49B680F85B3555 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		2B731CEFC6751AAE0EC69B98 = {
+			isa = PBXGroup;
+			children = (
+				D8DBA3F9900DD17689CA0C4D /* ChessMarvisNative */,
+				0A2C978E52A76F0AA9F68BB5 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		0A2C978E52A76F0AA9F68BB5 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				D91517BFBDECE389497A425B /* ChessMarvisNative.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		D8DBA3F9900DD17689CA0C4D /* ChessMarvisNative */ = {
+			isa = PBXGroup;
+			children = (
+				AC6545EDE5A39074A15E6244 /* App */,
+				0ADB5386121963586531221C /* Core */,
+				B8920565B0880BE80B674A5E /* Views */,
+				5CB925814CB9D325B98F666D /* Resources */,
+			);
+			path = ChessMarvisNative;
+			sourceTree = "<group>";
+		};
+		AC6545EDE5A39074A15E6244 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				421196EE6B56D5CFDCA201D2 /* ChessMarvisApp.swift */,
+				4639D1524D3683422E28262D /* GameSession.swift */,
+				0554D88F04F0B181E9018559 /* SoundEngine.swift */,
+				4F465360E431D27B91009682 /* Store.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		0ADB5386121963586531221C /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				755E6072462B0F44D7CD5816 /* ChessAI.swift */,
+				C0386BFBD65F2BE927CB4305 /* ChessCore.swift */,
+				9EB3FBAC7F98234B3F8FAF54 /* EvalTables.swift */,
+				8D24AA5DC7F0F2E21D67C398 /* OpeningBook.swift */,
+				70C2F678C8796F3F8EB159C1 /* Verifier.swift */,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		B8920565B0880BE80B674A5E /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				5AEAC05DC28014F8A0499558 /* AIInfoView.swift */,
+				C95A85E7737E1D599414EC21 /* AITestView.swift */,
+				2289BC68F560FEF4930A3723 /* AccountView.swift */,
+				EB972A8D5953EE27C56C1DFB /* BoardView.swift */,
+				6523EBE5719A3730162034B1 /* Components.swift */,
+				6D8D231E5999B6273233EFD5 /* GameView.swift */,
+				AB6CF0302716D86B705C24AF /* RootView.swift */,
+				73010795B49FF32A81587BF1 /* SettingsView.swift */,
+				A3CDEF50172F1E5BA9252D76 /* Theme.swift */,
+				48816826DDC32006ED69B28B /* MaterialKit.swift */,
+				ACC49EE5D6120C82B3506668 /* Controls.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		5CB925814CB9D325B98F666D /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				A835E51BA3C58AC5C6A5FC6C /* AIInfo.md */,
+				A55E700A000000000000F001 /* Assets.xcassets */,
+				A55E700A000000000000F002 /* Manrope.ttf */,
+				A55E700A000000000000F003 /* Outfit.ttf */,
+				A55E700A000000000000F004 /* NotoSansSymbols2.ttf */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		42AEFBAE01D2DFD981F7DA7D /* ChessMarvisNative */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CE2BB50980DFD48FF547D497 /* Build configuration list for PBXNativeTarget "ChessMarvisNative" */;
+			buildPhases = (
+				FCA229C23F166EBB0BA5029E /* Sources */,
+				059DB2086B49B680F85B3555 /* Frameworks */,
+				B9C6EB6F79FC54535ACB3053 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ChessMarvisNative;
+			productName = ChessMarvisNative;
+			productReference = D91517BFBDECE389497A425B /* ChessMarvisNative.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		46F86FAA6BBF9AC94A7E4595 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					42AEFBAE01D2DFD981F7DA7D = {
+						CreatedOnToolsVersion = 27.0;
+					};
+				};
+			};
+			buildConfigurationList = 01076EBF22530E406F54B419 /* Build configuration list for PBXProject "ChessMarvisNative" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = 2B731CEFC6751AAE0EC69B98;
+			productRefGroup = 0A2C978E52A76F0AA9F68BB5 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				42AEFBAE01D2DFD981F7DA7D /* ChessMarvisNative */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		B9C6EB6F79FC54535ACB3053 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CEDE6452E66B4016E6EC6A72 /* AIInfo.md in Resources */,
+				A55E700A000000000000B001 /* Assets.xcassets in Resources */,
+				A55E700A000000000000B002 /* Manrope.ttf in Resources */,
+				A55E700A000000000000B003 /* Outfit.ttf in Resources */,
+				A55E700A000000000000B004 /* NotoSansSymbols2.ttf in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		FCA229C23F166EBB0BA5029E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				65780A49B390A7CFB18AD35C /* ChessMarvisApp.swift in Sources */,
+				539FEFA840D7C1456F2202CE /* GameSession.swift in Sources */,
+				F86673D3BEABB8E14AA286C9 /* SoundEngine.swift in Sources */,
+				C8BE08E6DA3E43C0AF024835 /* Store.swift in Sources */,
+				0AB0D861B323578333155438 /* ChessAI.swift in Sources */,
+				39BF5F3D5C2C8C7B98D9CEC1 /* ChessCore.swift in Sources */,
+				5F0FF2F274AD4392580FBF07 /* EvalTables.swift in Sources */,
+				F73C984912CC910011C66778 /* OpeningBook.swift in Sources */,
+				C132C504DD165C0E95EA857B /* Verifier.swift in Sources */,
+				C3821A89987DE9F120D1E75C /* AIInfoView.swift in Sources */,
+				E7EC32A66E3E895AB7C0356B /* AITestView.swift in Sources */,
+				0F555238F9D5E76EAF31CFC1 /* AccountView.swift in Sources */,
+				2B121FE531E5655C62E4BBCF /* BoardView.swift in Sources */,
+				C5F995841BC366B8955EA5D8 /* Components.swift in Sources */,
+				ECA5B04598EFBD278CD2ABB1 /* GameView.swift in Sources */,
+				E87E7855AB782E70CFC5980A /* RootView.swift in Sources */,
+				794B596BA58B61B129F381D1 /* SettingsView.swift in Sources */,
+				CA1335CF5974A7DE95B5970C /* Theme.swift in Sources */,
+				B4BDF1C822FF44769C1FAF9C /* MaterialKit.swift in Sources */,
+				50F1077B1572B02E3BD54108 /* Controls.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		6F0B85FC643AF9C218F627EA /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = auto;
+				SWIFT_VERSION = 5.0;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		1B05A9D10F61E514E88AF240 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = auto;
+				SWIFT_VERSION = 5.0;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		E67DED621DA82404399DCDC1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 1.0;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Chess Marvis";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.board-games";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				PRODUCT_BUNDLE_IDENTIFIER = com.ryanxie.chessmarvis;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2,6";
+			};
+			name = Debug;
+		};
+		8951287761002419191396D2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = 1.0;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Chess Marvis";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.board-games";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				PRODUCT_BUNDLE_IDENTIFIER = com.ryanxie.chessmarvis;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2,6";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		01076EBF22530E406F54B419 /* Build configuration list for PBXProject "ChessMarvisNative" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6F0B85FC643AF9C218F627EA /* Debug */,
+				1B05A9D10F61E514E88AF240 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CE2BB50980DFD48FF547D497 /* Build configuration list for PBXNativeTarget "ChessMarvisNative" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E67DED621DA82404399DCDC1 /* Debug */,
+				8951287761002419191396D2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+}
