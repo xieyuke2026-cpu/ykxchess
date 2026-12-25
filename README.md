@@ -13,7 +13,7 @@
 
 ## 功能
 
-- **人机对战**：五档难度（入门 / 简单 / 普通 / 困难 / 大师），可执白、执黑或随机，可选时限（不限时 / 3 / 5 / 10 / 15 / 30 分钟）
+- **人机对战**：先在设置页选好再进入对局；五档难度（入门 / 简单 / 普通 / 困难 / 大师），可执白、执黑或随机，可选时限（不限时 / 3 / 5 / 10 / 15 / 30 分钟）
 - **双人对战**：同屏轮流走子
 - **残局训练**：单后对单王（KQK）、单车对单王（KRK）、双象对单王（KBBK），引擎以最优走法应招
 - **自研引擎**：Negamax + Alpha-Beta 剪枝、迭代加深、换位表、空着裁剪、LMR、杀手/历史启发、PeSTO 风格评估、开局库、残局知识，运行在 Web Worker 里不阻塞界面。算法细节见 [docs/ai-algorithm.md](docs/ai-algorithm.md)
@@ -21,7 +21,7 @@
 - **复盘**：逐步回看任意一步，引擎逐着评分并分类（好着 / 错着 / 漏着等）
 - **AI 测试台**：FEN 装载、自定义深度/时限搜索、perft 自测、引擎自我对弈、对局库
 - **FEN / PGN**：导入导出，PGN 可直接粘贴导入复盘
-- **账号与战绩**：注册/登录、ELO、胜负统计、对局库自动存档；云端部署时同步到 D1 数据库，换设备登录即可恢复，离线自动回退本地
+- **账号与战绩**：注册/登录（用户名支持中英文、数字、下划线与连字符）、ELO、胜负统计、对局库自动存档；云端部署时同步到 D1 数据库，换设备登录即可恢复，离线自动回退本地。账号带角色标识（`users.role`），开发者账号在账号页显示「开发者」徽标，角色只能在数据库里修改
 - **外观**：5 种棋盘材质、7 套棋子、深色模式、头像选择、字号与面板透明度
 - **单文件版**：[ykx-chess.html](ykx-chess.html) 是零依赖单文件版本，下载后双击即可离线游玩
 
@@ -44,14 +44,14 @@ npm start          # 零依赖静态服务器，默认 http://localhost:8787/
 需要 Node.js ≥ 18（仅用于测试与工具脚本，网页本身不需要）。
 
 ```bash
-npm test           # 引擎测试（perft / FEN / SAN / PGN / 搜索）
+npm test           # 引擎与后端接口测试（perft / FEN / SAN / PGN / 搜索 / 账号同步）
 npm run build      # 重新生成 engine-src.js 与 content.js
 npm run check      # 仓库完整性检查（引用文件、素材、旧名残留）
 ```
 
 改引擎（`assets/js/engine.js`）或算法文档（`docs/ai-algorithm.md`）后，记得跑 `npm run build` 同步生成文件，CI 会检查是否同步。
 
-目录结构与模块说明见 [docs/architecture.md](docs/architecture.md)，参与方式见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+目录结构与模块说明见 [docs/architecture.md](docs/architecture.md)，参与方式见 [CONTRIBUTING.md](CONTRIBUTING.md)，版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 项目结构
 
