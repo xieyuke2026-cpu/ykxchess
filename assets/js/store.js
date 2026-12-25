@@ -253,7 +253,7 @@
     var name = String(username || "").trim();
     if (name.length < 2) { return { ok: false, error: "用户名至少 2 个字符" }; }
     if (name.length > 16) { return { ok: false, error: "用户名最多 16 个字符" }; }
-    if (!/^[\u4e00-\u9fa5A-Za-z0-9_]+$/.test(name)) { return { ok: false, error: "用户名仅支持中英文、数字与下划线" }; }
+    if (!/^[\u4e00-\u9fa5A-Za-z0-9_-]+$/.test(name)) { return { ok: false, error: "用户名仅支持中英文、数字、下划线与连字符" }; }
     if (String(password || "").length < 4) { return { ok: false, error: "密码至少 4 位" }; }
     if (password !== confirm) { return { ok: false, error: "两次输入的密码不一致" }; }
     if (userByName(name)) { return { ok: false, error: "该用户名已被注册" }; }
@@ -425,7 +425,7 @@
   }
 
   /** 云端登录后在本机建一个镜像账号记录（无本地密码，pass 标记为 cloud） */
-  function ensureCloudUser(username, nickname, createdAt) {
+  function ensureCloudUser(username, nickname, createdAt, role) {
     var u = userByName(username);
     if (!u) {
       u = {
@@ -436,11 +436,13 @@
         elo: 1200,
         avatarIndex: state.users.length % AVATAR_CODEPOINTS.length,
         createdAt: createdAt || Date.now(),
-        stats: { games: 0, wins: 0, losses: 0, draws: 0 }
+        stats: { games: 0, wins: 0, losses: 0, draws: 0 },
+        role: role || "user"
       };
       state.users.push(u);
-    } else if (nickname) {
-      u.nickname = nickname;
+    } else {
+      if (nickname) { u.nickname = nickname; }
+      if (role) { u.role = role; }
     }
     state.currentUser = u.username;
     persist();

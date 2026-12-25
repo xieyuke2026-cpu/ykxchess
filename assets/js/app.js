@@ -1452,7 +1452,9 @@
       body.innerHTML =
         '<div class="panel"><div class="row">' +
         '<span class="avatar" style="width:44px;height:44px"><img src="' + esc(Store.avatarSrc(user.avatarIndex)) + '" alt="" /></span>' +
-        "<div><h3>" + esc(user.nickname) + '</h3><p class="dim">@' + esc(user.username) +
+        "<div><h3>" + esc(user.nickname) +
+        (user.role === "developer" ? ' <span class="badge purple">开发者</span>' : "") +
+        '</h3><p class="dim">@' + esc(user.username) +
         " · 注册于 " + esc(UI.fmtTime(user.createdAt)) + "</p></div></div>" +
         '<div class="stat-row">' +
         '<div class="stat-card"><div class="k">ELO</div><div class="v">' + user.elo + '</div><div class="d">与 AI 对局结算</div></div>' +

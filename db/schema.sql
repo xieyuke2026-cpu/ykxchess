@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
   salt TEXT NOT NULL,
   pass_hash TEXT NOT NULL,
   iterations INTEGER NOT NULL,
+  role TEXT NOT NULL DEFAULT 'user',
   created_at INTEGER NOT NULL
 );
 

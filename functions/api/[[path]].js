@@ -81,7 +81,7 @@ function safeEqual(a, b) {
 function validateUsername(name) {
   if (name.length < 2) return "用户名至少 2 个字符";
   if (name.length > 16) return "用户名最多 16 个字符";
-  if (!/^[\u4e00-\u9fa5A-Za-z0-9_]+$/.test(name)) return "用户名仅支持中英文、数字与下划线";
+  if (!/^[\u4e00-\u9fa5A-Za-z0-9_-]+$/.test(name)) return "用户名仅支持中英文、数字、下划线与连字符";
   return null;
 }
 
@@ -118,7 +118,7 @@ async function authUser(db, request) {
   if (!match) return null;
   const row = await db
     .prepare(
-      "SELECT u.id, u.username, u.nickname, u.created_at, s.expires_at " +
+      "SELECT u.id, u.username, u.nickname, u.role, u.created_at, s.expires_at " +
         "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?"
     )
     .bind(await sha256Hex(match[1].trim()))
@@ -128,7 +128,7 @@ async function authUser(db, request) {
 }
 
 function publicUser(row) {
-  return { username: row.username, nickname: row.nickname, createdAt: row.created_at };
+  return { username: row.username, nickname: row.nickname, role: row.role || "user", createdAt: row.created_at };
 }
 
 async function loadData(db, userId) {
@@ -182,7 +182,7 @@ async function handleRegister(db, request) {
   return json({
     ok: true,
     token,
-    user: { username, nickname, createdAt: now },
+    user: { username, nickname, role: "user", createdAt: now },
     data: null,
     version: 0,
     updatedAt: null,
@@ -206,7 +206,7 @@ async function handleLogin(db, request) {
   }
 
   const user = await db
-    .prepare("SELECT id, username, nickname, salt, pass_hash, iterations, created_at FROM users WHERE username_lower = ?")
+    .prepare("SELECT id, username, nickname, role, salt, pass_hash, iterations, created_at FROM users WHERE username_lower = ?")
     .bind(lower)
     .first();
 

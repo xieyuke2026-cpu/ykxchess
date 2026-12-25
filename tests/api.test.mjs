@@ -166,3 +166,22 @@ test("unauthenticated data access is rejected", async () => {
   const missing = await call(db, "GET", "/api/nope");
   assert.equal(missing.status, 404);
 });
+
+test("hyphen username and developer role", async () => {
+  const db = fakeDb();
+  const reg = await call(db, "POST", "/api/auth/register", {
+    username: "ykx-studio",
+    password: "secret123",
+    nickname: "ykx-studio",
+  });
+  assert.equal(reg.status, 200);
+  assert.equal(reg.body.user.role, "user");
+  db._users[0].role = "developer";
+  const login = await call(db, "POST", "/api/auth/login", {
+    username: "ykx-studio",
+    password: "secret123",
+  });
+  assert.equal(login.body.user.role, "developer");
+  const me = await call(db, "GET", "/api/me", undefined, login.body.token);
+  assert.equal(me.body.user.role, "developer");
+});

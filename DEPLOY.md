@@ -33,7 +33,7 @@ GitHub Pages 镜像和单文件版连不上后端时自动回退本地账号，�
 **控制台一次只执行一条语句**，把下面四条逐条粘贴、逐条执行：
 
 ```sql
-CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL, username_lower TEXT NOT NULL UNIQUE, nickname TEXT NOT NULL, salt TEXT NOT NULL, pass_hash TEXT NOT NULL, iterations INTEGER NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL, username_lower TEXT NOT NULL UNIQUE, nickname TEXT NOT NULL, salt TEXT NOT NULL, pass_hash TEXT NOT NULL, iterations INTEGER NOT NULL, role TEXT NOT NULL DEFAULT 'user', created_at INTEGER NOT NULL);
 ```
 
 ```sql

@@ -114,7 +114,7 @@
     state.username = data.user.username;
     state.version = data.version || 0;
     state.error = null;
-    Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt);
+    Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role);
     if (data.data) {
       Store.applySnapshot(data.data);
       state.lastSyncAt = Date.now();
@@ -185,7 +185,7 @@
         }
         state.username = data.user.username;
         state.version = data.version || 0;
-        Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt);
+        Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role);
         if (data.data) {
           Store.applySnapshot(data.data);
         }
