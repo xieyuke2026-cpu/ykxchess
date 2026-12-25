@@ -5,7 +5,7 @@
 
 **ykx-chess** 是一个国际象棋网页应用，带自研引擎。没有构建步骤、没有第三方 JS 依赖：打开网页就能下棋，所有对局计算都在你的浏览器本地完成；部署到 Cloudflare 时带一个可选后端（Pages Functions + D1），账号、战绩与对局库可同步到云端，连不上后端时自动回退本地账号。
 
-**在线游玩：** https://xieyuke2026-cpu.github.io/ykxchess/（云端账号版部署见 [DEPLOY.md](DEPLOY.md)）
+**在线游玩：** https://ykx-chess.pages.dev/（云端账号版；镜像 https://xieyuke2026-cpu.github.io/ykxchess/ ，部署说明见 [DEPLOY.md](DEPLOY.md)）
 
 > A dependency-free, browser-based chess app with a hand-written engine:
 > play vs AI (5 levels) or a friend, train basic endgames, review games with
