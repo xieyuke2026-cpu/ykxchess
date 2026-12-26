@@ -36,7 +36,8 @@
     maintenance: false,
     maintenanceMessage: "",
     version: null,
-    maintenanceSchedule: null
+    maintenanceSchedule: null,
+    userId: null
   };
 
   var listeners = [];
@@ -71,6 +72,7 @@
   function saveMeta() {
     lsSet(META_KEY, JSON.stringify({
       username: state.username,
+      userId: state.userId,
       version: state.version,
       lastSyncAt: state.lastSyncAt
     }));
@@ -81,6 +83,7 @@
       var meta = JSON.parse(lsGet(META_KEY) || "null");
       if (meta && token()) {
         state.username = meta.username || null;
+        state.userId = meta.userId || null;
         state.version = meta.version || 0;
         state.lastSyncAt = meta.lastSyncAt || null;
       }
@@ -134,6 +137,7 @@
   function adoptSession(data) {
     lsSet(TOKEN_KEY, data.token);
     state.username = data.user.username;
+        state.userId = data.user.id || null;
     state.version = data.version || 0;
     state.error = null;
     withRemote(function () {
@@ -209,6 +213,7 @@
           return false;
         }
         state.username = data.user.username;
+        state.userId = data.user.id || null;
         state.version = data.version || 0;
         withRemote(function () {
           Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role, data.user.member);
@@ -285,6 +290,7 @@
       }
       if ((data.version || 0) > state.version) {
         state.username = data.user.username;
+        state.userId = data.user.id || null;
         state.version = data.version || 0;
         withRemote(function () {
           Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role, data.user.member);

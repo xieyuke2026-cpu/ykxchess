@@ -1581,7 +1581,7 @@
       } else {
         html += data.leaders.map(function (r) {
           return '<div class="lb-row"><span class="lb-rank">' + r.rank + '</span>' +
-            '<span class="lb-name">' + esc(r.nickname) + badgeHtml(r.role, r.member) + "</span>" +
+            '<span class="lb-name">' + esc(r.nickname) + badgeHtml(r.role, r.member) + ' <span class="dim">#' + r.id + "</span></span>" +
             "<span><strong>" + r.elo + "</strong></span>" +
             '<span class="dim">' + r.wins + "胜 " + r.draws + "和 " + r.losses + "负</span></div>";
         }).join("");
@@ -1662,7 +1662,7 @@
         ? data.messages.map(function (m) {
             var t = new Date(m.created_at);
             var hh = ("0" + t.getHours()).slice(-2) + ":" + ("0" + t.getMinutes()).slice(-2);
-            return '<div class="chat-msg"><span class="who">' + esc(m.nickname) +
+            return '<div class="chat-msg"><span class="who">' + esc(m.nickname) + (m.user_id ? ' #' + m.user_id : '') +
               badgeHtml(m.role, m.member) + "</span>" + esc(m.text) +
               '<span class="when">' + hh + "</span></div>";
           }).join("")
@@ -2138,6 +2138,7 @@
         "<div><h3>" + esc(user.nickname) +
         badgeHtml(user.role, user.member) +
         '</h3><p class="dim">@' + esc(user.username) +
+        (window.Cloud && Cloud.state && Cloud.state.userId ? " · ID " + Cloud.state.userId : "") +
         " · 注册于 " + esc(UI.fmtTime(user.createdAt)) + "</p></div></div>" +
         '<div class="stat-row">' +
         '<div class="stat-card"><div class="k">ELO</div><div class="v">' + user.elo + '</div><div class="d">与 AI 对局结算</div></div>' +
@@ -2380,7 +2381,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.14.0";
+      var APP_VERSION = "1.15.0";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.version && (function () {

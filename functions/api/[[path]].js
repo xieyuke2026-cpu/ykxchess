@@ -172,7 +172,7 @@ async function authUser(db, request) {
 }
 
 function publicUser(row) {
-  return { username: row.username, nickname: row.nickname, role: row.role || "user", member: Boolean(row.member), elo: row.role === "developer" ? DEV_ELO : (row.elo || 1200), createdAt: row.created_at };
+  return { id: row.id, username: row.username, nickname: row.nickname, role: row.role || "user", member: Boolean(row.member), elo: row.role === "developer" ? DEV_ELO : (row.elo || 1200), createdAt: row.created_at };
 }
 
 async function loadData(db, userId) {
@@ -1041,7 +1041,7 @@ async function handleLeaderboard(db, request) {
   const user = await authUser(db, request);
   const rows = await db
     .prepare(
-      "SELECT username, nickname, role, member, elo, online_games, online_wins, online_draws, online_losses " +
+      "SELECT id, username, nickname, role, member, elo, online_games, online_wins, online_draws, online_losses " +
       "FROM users WHERE online_games > 0 AND banned = 0 ORDER BY elo DESC, online_games DESC LIMIT 50"
     )
     .all();
@@ -1071,7 +1071,7 @@ async function handleLeaderboard(db, request) {
   return json({
     ok: true,
     leaders: leaders.map((r, i) => ({
-      rank: i + 1, username: r.username, nickname: r.nickname,
+      rank: i + 1, id: r.id, username: r.username, nickname: r.nickname,
       role: r.role || "user", member: Boolean(r.member), elo: r.displayElo,
       games: r.online_games, wins: r.online_wins, draws: r.online_draws, losses: r.online_losses,
     })),
@@ -1254,7 +1254,7 @@ async function handleChatList(db, request, code) {
   if (!participant && !row.is_public) return fail(403, "私人房间聊天不可见");
   const rows = await db
     .prepare(
-      "SELECT id, nickname, role, member, text, created_at FROM messages " +
+      "SELECT id, user_id, nickname, role, member, text, created_at FROM messages " +
       "WHERE room_code = ? AND deleted = 0 ORDER BY id DESC LIMIT 50"
     )
     .bind(code)
@@ -1505,7 +1505,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.14.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.15.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
