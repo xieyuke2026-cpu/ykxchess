@@ -183,6 +183,12 @@ function fakeDb() {
           if (u) u.role = args[0];
           return { meta: {} };
         }
+        if (sql.startsWith("DELETE FROM messages")) {
+          for (let i = messages.length - 1; i >= 0; i--) {
+            if (messages[i].room_code === args[0]) messages.splice(i, 1);
+          }
+          return { meta: {} };
+        }
         if (sql.startsWith("DELETE FROM rooms")) {
           const i = rooms.findIndex((r) => r.id === args[0]);
           if (i >= 0) rooms.splice(i, 1);
@@ -449,4 +455,15 @@ test("matchmaking, elo, leaderboard, chat moderation, spectate", async () => {
   assert.equal(changed.status, 200);
   const relogin = await call(db, "POST", "/api/auth/login", { username: "mm-c", password: "newsecret456" });
   assert.equal(relogin.status, 200);
+});
+
+test("cancel waiting room", async () => {
+  const db = fakeDb();
+  const a = await call(db, "POST", "/api/auth/register", { username: "cancel-a", password: "secret123" });
+  const created = await call(db, "POST", "/api/matchmaking", { timeMinutes: 0 }, a.body.token);
+  const code = created.body.room.code;
+  const cancelled = await call(db, "POST", `/api/rooms/${code}/cancel`, {}, a.body.token);
+  assert.equal(cancelled.status, 200);
+  const gone = await call(db, "GET", `/api/rooms/${code}`, undefined, a.body.token);
+  assert.equal(gone.status, 404);
 });

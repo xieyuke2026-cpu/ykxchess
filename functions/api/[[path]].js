@@ -1149,6 +1149,17 @@ async function handleChangePassword(db, request) {
 }
 
 
+
+async function handleRoomCancel(db, request, code) {
+  const { user, row, error } = await roomForParticipant(db, request, code);
+  if (error) return error;
+  if (row.status === "active") return fail(409, "对局已开始，不能取消房间（可以认输）");
+  if (row.status === "finished") return fail(409, "对局已结束");
+  await db.prepare("DELETE FROM messages WHERE room_code = ?").bind(code).run();
+  await db.prepare("DELETE FROM rooms WHERE id = ?").bind(row.id).run();
+  return json({ ok: true });
+}
+
 export async function onRequest(context) {
   const { request, env } = context;
   if (request.method === "OPTIONS") {
@@ -1175,7 +1186,7 @@ export async function onRequest(context) {
     if (path === "/api/leaderboard" && request.method === "GET") return await handleLeaderboard(env.DB, request);
     if (path === "/api/member/apply" && request.method === "POST") return await handleMemberApply(env.DB, request);
     if (path === "/api/auth/change-password" && request.method === "POST") return await handleChangePassword(env.DB, request);
-    const roomMatch = path.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(move|resign|draw|rematch|spectate|chat))?$/);
+    const roomMatch = path.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(move|resign|draw|rematch|spectate|chat|cancel))?$/);
     if (roomMatch) {
       const code = roomMatch[1];
       const action = roomMatch[2];
@@ -1187,6 +1198,7 @@ export async function onRequest(context) {
       if (action === "spectate" && request.method === "GET") return await handleSpectate(env.DB, request, code);
       if (action === "chat" && request.method === "GET") return await handleChatList(env.DB, request, code);
       if (action === "chat" && request.method === "POST") return await handleChatSend(env.DB, request, code);
+      if (action === "cancel" && request.method === "POST") return await handleRoomCancel(env.DB, request, code);
     }
     if (path === "/api/admin/overview" && request.method === "GET") return await handleAdminOverview(env.DB, request);
     if (path === "/api/admin/users" && request.method === "GET") return await handleAdminUsers(env.DB, request);

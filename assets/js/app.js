@@ -1283,8 +1283,21 @@
           : "已结束 " + (r.result || "");
         return '<div class="kv"><span class="k">' + esc(r.code) + " · " +
           esc(opp ? "vs " + opp.username : "暂无对手") + '</span><span class="v">' +
-          esc(statusText) + ' <button class="btn ghost" data-enter-room="' + esc(r.code) + '">进入</button></span></div>';
+          esc(statusText) + ' <button class="btn ghost" data-enter-room="' + esc(r.code) + '">进入</button>' +
+          (r.status === "waiting"
+            ? ' <button class="btn ghost" data-cancel-room="' + esc(r.code) + '">取消房间</button>'
+            : "") + "</span></div>";
       }).join("");
+      UI.qsa("[data-cancel-room]", roomsPanel).forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          onlineApi("/api/rooms/" + btn.getAttribute("data-cancel-room") + "/cancel", "POST", {})
+            .then(function (data) {
+              UI.toast(data.ok ? "房间已取消" : (data.error || "取消失败"));
+              renderOnline();
+            })
+            .catch(function () { UI.toast("连不上服务器"); });
+        });
+      });
       UI.qsa("[data-enter-room]", roomsPanel).forEach(function (btn) {
         btn.addEventListener("click", function () {
           onlineApi("/api/rooms/" + btn.getAttribute("data-enter-room"), "GET")
