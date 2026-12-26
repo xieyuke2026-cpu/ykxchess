@@ -14,6 +14,7 @@ function fakeDb() {
   const notifications = [];
   const ipEvents = [];
   const roomCreations = new Map();
+  const settings = new Map();
   let nextNotifId = 1;
   let nextMsgId = 1;
   let nextId = 1;
@@ -80,6 +81,10 @@ function fakeDb() {
         if (sql.includes("COUNT(*) AS n FROM ip_events")) {
           return { n: ipEvents.filter((e) => e.ip === args[0] && e.action === args[1] && e.created_at >= args[2]).length };
         }
+        if (sql.includes("FROM settings")) {
+          const v = settings.get("maintenance");
+          return v == null ? null : { value: v };
+        }
         if (sql.includes("FROM room_creations")) {
           const n = roomCreations.get(args[0] + ":" + args[1]);
           return n == null ? null : { n };
@@ -107,6 +112,10 @@ function fakeDb() {
         throw new Error("unexpected first(): " + sql);
       },
       async run() {
+        if (sql.startsWith("INSERT INTO settings")) {
+          settings.set("maintenance", args[0]);
+          return { meta: {} };
+        }
         if (sql.startsWith("INSERT INTO ip_events")) {
           ipEvents.push({ ip: args[0], action: args[1], created_at: args[2] });
           return { meta: {} };
@@ -553,4 +562,25 @@ test("notifications: mute creates unread notification, read clears", async () =>
   assert.equal(read.status, 200);
   const after = await call(db, "GET", "/api/notifications", undefined, user.body.token);
   assert.equal(after.body.unread, 0);
+});
+
+test("maintenance mode blocks users and members, developer exempt", async () => {
+  const db = fakeDb();
+  const dev = await call(db, "POST", "/api/auth/register", { username: "boss2", password: "secret1" });
+  db._users[0].role = "developer";
+  const user = await call(db, "POST", "/api/auth/register", { username: "user2", password: "secret1" });
+  db._users[1].member = 1;
+  const on = await call(db, "POST", "/api/admin/maintenance", { on: true, message: "升级中" }, dev.body.token);
+  assert.equal(on.status, 200);
+  assert.equal(on.body.maintenance, true);
+  const blocked = await call(db, "POST", "/api/rooms", { side: "white" }, user.body.token);
+  assert.equal(blocked.status, 503);
+  const devRoom = await call(db, "POST", "/api/rooms", { side: "white" }, dev.body.token);
+  assert.equal(devRoom.status, 200);
+  const health = await call(db, "GET", "/api/health");
+  assert.equal(health.body.maintenance, true);
+  const off = await call(db, "POST", "/api/admin/maintenance", { on: false }, dev.body.token);
+  assert.equal(off.body.maintenance, false);
+  const okRoom = await call(db, "POST", "/api/rooms", { side: "white" }, user.body.token);
+  assert.equal(okRoom.status, 200);
 });

@@ -1001,3 +1001,9 @@ html[data-motion="off"] .toast { transition: none; }
 .notif-item .b { color: var(--dim, #6b7686); font-size: 12px; margin-top: 2px; line-height: 1.5; }
 .notif-item .time { color: var(--dim, #6b7686); font-size: 11px; margin-top: 3px; }
 .notif-empty { color: var(--dim, #6b7686); font-size: 13px; text-align: center; padding: 18px 0; }
+
+.maintenance-banner { position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 180;
+  background: #b45309; color: #fff; font-size: 13px; line-height: 1.5;
+  padding: 10px 16px; border-radius: 12px; max-width: min(520px, calc(100vw - 24px));
+  text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,.25); }

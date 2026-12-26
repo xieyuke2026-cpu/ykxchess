@@ -2377,6 +2377,19 @@
       var lastPulledAt = null;
       var lastExpiredAt = null;
       Cloud.onChange(function (state) {
+        var banner = document.getElementById("maintenanceBanner");
+        if (state && state.maintenance) {
+          if (!banner) {
+            banner = document.createElement("div");
+            banner.id = "maintenanceBanner";
+            banner.className = "maintenance-banner";
+            document.body.appendChild(banner);
+          }
+          banner.textContent = "站点维护中，联机与账号功能暂时不可用（人机对战可正常游玩）" +
+            (state.maintenanceMessage ? "：" + state.maintenanceMessage : "");
+        } else if (banner) {
+          banner.remove();
+        }
         if (el("cloudStatus")) { el("cloudStatus").textContent = cloudStatusText(); }
         /* 会话失效（封禁/强制下线/过期）：清本地登录态并明确提示 */
         if (state && state.sessionExpiredAt && state.sessionExpiredAt !== lastExpiredAt) {

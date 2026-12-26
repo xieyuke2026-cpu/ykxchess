@@ -32,7 +32,9 @@
     dirty: false,
     error: null,
     pulledAt: null,
-    sessionExpiredAt: null
+    sessionExpiredAt: null,
+    maintenance: false,
+    maintenanceMessage: ""
   };
 
   var listeners = [];
@@ -113,6 +115,8 @@
     return request("/api/health")
       .then(function (data) {
         state.available = Boolean(data.ok && data.db);
+        state.maintenance = Boolean(data.maintenance);
+        state.maintenanceMessage = data.maintenanceMessage || "";
         emit();
         return state.available;
       })

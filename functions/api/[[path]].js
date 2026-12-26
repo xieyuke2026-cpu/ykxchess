@@ -1305,6 +1305,47 @@ async function handleNotificationsRead(db, request) {
   return json({ ok: true });
 }
 
+/* ---------------- 维护模式 ---------------- */
+let maintenanceCache = { value: false, message: "", at: 0 };
+
+async function getMaintenance(db) {
+  if (Date.now() - maintenanceCache.at < 10000) return maintenanceCache;
+  try {
+    const row = await db.prepare("SELECT value FROM settings WHERE key = 'maintenance'").first();
+    const parsed = row ? JSON.parse(row.value) : {};
+    maintenanceCache = {
+      value: Boolean(parsed.on),
+      message: String(parsed.message || ""),
+      at: Date.now(),
+    };
+  } catch (e) {
+    maintenanceCache = { value: false, message: "", at: Date.now() };
+  }
+  return maintenanceCache;
+}
+
+async function handleAdminMaintenance(db, request) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  if (request.method === "GET") {
+    maintenanceCache.at = 0;
+    const m = await getMaintenance(db);
+    return json({ ok: true, maintenance: m.value, message: m.message });
+  }
+  const body = (await readJson(request)) || {};
+  const value = JSON.stringify({
+    on: Boolean(body.on),
+    message: String(body.message || "").slice(0, 200),
+  });
+  await db.prepare(
+    "INSERT INTO settings (key, value) VALUES ('maintenance', ?) " +
+    "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+  ).bind(value).run();
+  maintenanceCache.at = 0;
+  const m = await getMaintenance(db);
+  return json({ ok: true, maintenance: m.value, message: m.message });
+}
+
 export async function onRequest(context) {
   const { request, env } = context;
   if (request.method === "OPTIONS") {
@@ -1312,12 +1353,28 @@ export async function onRequest(context) {
   }
   const path = new URL(request.url).pathname.replace(/\/+$/, "") || "/";
   if (path === "/api/health") {
-    return json({ ok: true, service: "ykx-chess", db: Boolean(env.DB) });
+    let maintenance = false;
+    let maintenanceMessage = "";
+    if (env.DB) {
+      const m = await getMaintenance(env.DB);
+      maintenance = m.value;
+      maintenanceMessage = m.message;
+    }
+    return json({ ok: true, service: "ykx-chess", db: Boolean(env.DB), maintenance, maintenanceMessage });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
   }
   try {
+    /* 维护模式：除健康检查、管理员接口外，普通用户与会员一律禁止操作；开发者豁免 */
+    const maintenance = await getMaintenance(env.DB);
+    if (maintenance.value && !path.startsWith("/api/admin/")) {
+      const user = await authUser(env.DB, request);
+      if (!user || user.role !== "developer") {
+        return fail(503, "站点维护中" + (maintenance.message ? "：" + maintenance.message : "，请稍后再来"));
+      }
+    }
+    if (path === "/api/admin/maintenance") return await handleAdminMaintenance(env.DB, request);
     if (path === "/api/auth/register" && request.method === "POST") return await handleRegister(env.DB, request);
     if (path === "/api/auth/login" && request.method === "POST") return await handleLogin(env.DB, request);
     if (path === "/api/auth/logout" && request.method === "POST") return await handleLogout(env.DB, request);
