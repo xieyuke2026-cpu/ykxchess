@@ -2380,7 +2380,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.10.1";
+      var APP_VERSION = "1.11.0";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.version && (function () {
@@ -2414,7 +2414,19 @@
             document.body.appendChild(banner);
           }
           banner.textContent = "站点维护中，联机与账号功能暂时不可用（人机对战可正常游玩）" +
-            (state.maintenanceMessage ? "：" + state.maintenanceMessage : "");
+            (state.maintenanceMessage ? "：" + state.maintenanceMessage : "") +
+            (state.maintenanceSchedule
+              ? "（预计 " + new Date(state.maintenanceSchedule.end).toLocaleString() + " 恢复）" : "");
+        } else if (state && state.maintenanceSchedule && state.maintenanceSchedule.start > Date.now()) {
+          if (!banner) {
+            banner = document.createElement("div");
+            banner.id = "maintenanceBanner";
+            banner.className = "maintenance-banner";
+            document.body.appendChild(banner);
+          }
+          banner.textContent = "维护预告：" + new Date(state.maintenanceSchedule.start).toLocaleString() +
+            " 至 " + new Date(state.maintenanceSchedule.end).toLocaleString() +
+            " 站点维护" + (state.maintenanceSchedule.message ? "（" + state.maintenanceSchedule.message + "）" : "");
         } else if (banner) {
           banner.remove();
           UI.toast("维护已结束，功能恢复");

@@ -35,7 +35,8 @@
     sessionExpiredAt: null,
     maintenance: false,
     maintenanceMessage: "",
-    version: null
+    version: null,
+    maintenanceSchedule: null
   };
 
   var listeners = [];
@@ -119,6 +120,7 @@
         state.maintenance = Boolean(data.maintenance);
         state.maintenanceMessage = data.maintenanceMessage || "";
         if (data.version) { state.version = data.version; }
+        state.maintenanceSchedule = data.maintenanceSchedule || null;
         emit();
         return state.available;
       })

@@ -1084,14 +1084,16 @@ async function handleMatchmaking(db, request) {
   const timeMinutes = [0, 3, 5, 10, 15, 30].includes(body.timeMinutes) ? body.timeMinutes : 0;
   const waiting = await db
     .prepare(
-      "SELECT * FROM rooms WHERE status = 'waiting' AND is_public = 1 AND time_minutes = ? " +
-      "AND created_at >= ? ORDER BY created_at ASC LIMIT 10"
+      "SELECT * FROM rooms WHERE status = 'waiting' AND is_public = 1 " +
+      "AND created_at >= ? ORDER BY created_at ASC LIMIT 20"
     )
-    .bind(timeMinutes, Date.now() - 30 * 60000)
+    .bind(Date.now() - 30 * 60000)
     .all();
-  const target = (waiting.results || []).find(
-    (r) => r.white_id !== user.id && r.black_id !== user.id
-  );
+  const rows = waiting.results || [];
+  const own = rows.find((r) => r.white_id === user.id || r.black_id === user.id);
+  if (own) return json({ ok: true, matched: false, room: publicRoom(own, user.id) });
+  const others = rows.filter((r) => r.white_id !== user.id && r.black_id !== user.id);
+  const target = others.find((r) => r.time_minutes === timeMinutes) || others[0];
   if (target) {
     if (!target.white_id) { target.white_id = user.id; target.white_name = user.nickname; }
     else { target.black_id = user.id; target.black_name = user.nickname; }
@@ -1313,13 +1315,17 @@ async function getMaintenance(db) {
   try {
     const row = await db.prepare("SELECT value FROM settings WHERE key = 'maintenance'").first();
     const parsed = row ? JSON.parse(row.value) : {};
+    const now = Date.now();
+    const schedule = parsed.schedule || null;
+    const inSchedule = Boolean(schedule && schedule.start <= now && now < schedule.end);
     maintenanceCache = {
-      value: Boolean(parsed.on),
-      message: String(parsed.message || ""),
-      at: Date.now(),
+      value: Boolean(parsed.on) || inSchedule,
+      message: String((inSchedule && schedule.message) || parsed.message || ""),
+      schedule: schedule && schedule.end > now ? schedule : null,
+      at: now,
     };
   } catch (e) {
-    maintenanceCache = { value: false, message: "", at: Date.now() };
+    maintenanceCache = { value: false, message: "", schedule: null, at: Date.now() };
   }
   return maintenanceCache;
 }
@@ -1330,12 +1336,20 @@ async function handleAdminMaintenance(db, request) {
   if (request.method === "GET") {
     maintenanceCache.at = 0;
     const m = await getMaintenance(db);
-    return json({ ok: true, maintenance: m.value, message: m.message });
+    return json({ ok: true, maintenance: m.value, message: m.message, schedule: m.schedule });
   }
   const body = (await readJson(request)) || {};
+  let schedule = null;
+  if (body.schedule && body.schedule.start && body.schedule.end) {
+    const start = Number(body.schedule.start);
+    const end = Number(body.schedule.end);
+    if (!(end > start)) return fail(400, "维护结束时间必须晚于开始时间");
+    schedule = { start, end, message: String(body.schedule.message || "").slice(0, 200) };
+  }
   const value = JSON.stringify({
     on: Boolean(body.on),
     message: String(body.message || "").slice(0, 200),
+    schedule,
   });
   await db.prepare(
     "INSERT INTO settings (key, value) VALUES ('maintenance', ?) " +
@@ -1343,7 +1357,7 @@ async function handleAdminMaintenance(db, request) {
   ).bind(value).run();
   maintenanceCache.at = 0;
   const m = await getMaintenance(db);
-  return json({ ok: true, maintenance: m.value, message: m.message });
+  return json({ ok: true, maintenance: m.value, message: m.message, schedule: m.schedule });
 }
 
 export async function onRequest(context) {
@@ -1355,12 +1369,14 @@ export async function onRequest(context) {
   if (path === "/api/health") {
     let maintenance = false;
     let maintenanceMessage = "";
+    let maintenanceSchedule = null;
     if (env.DB) {
       const m = await getMaintenance(env.DB);
       maintenance = m.value;
       maintenanceMessage = m.message;
+      maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.10.1", db: Boolean(env.DB), maintenance, maintenanceMessage });
+    return json({ ok: true, service: "ykx-chess", version: "1.11.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
