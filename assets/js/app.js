@@ -2380,7 +2380,19 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
+      var APP_VERSION = "1.10.0";
+      var updateNotified = false;
       Cloud.onChange(function (state) {
+        if (state && state.version && state.version !== APP_VERSION && !updateNotified) {
+          updateNotified = true;
+          var inGame = S.route === "game" && S.game && !S.game.result;
+          if (inGame) {
+            UI.toast("新版本 v" + state.version + " 已发布，本局结束后刷新页面更新");
+          } else {
+            UI.toast("发现新版本 v" + state.version + "，正在自动刷新…");
+            setTimeout(function () { location.reload(); }, 1200);
+          }
+        }
         var banner = document.getElementById("maintenanceBanner");
         if (state && state.maintenance) {
           if (!banner) {
@@ -2393,6 +2405,10 @@
             (state.maintenanceMessage ? "：" + state.maintenanceMessage : "");
         } else if (banner) {
           banner.remove();
+          UI.toast("维护已结束，功能恢复");
+          renderAcctChip();
+          if (S.route === "account") { renderAccount(); }
+          if (S.route === "online") { renderOnline(); }
         }
         if (el("cloudStatus")) { el("cloudStatus").textContent = cloudStatusText(); }
         /* 会话失效（封禁/强制下线/过期）：清本地登录态并明确提示 */

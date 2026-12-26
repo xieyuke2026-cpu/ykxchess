@@ -34,7 +34,8 @@
     pulledAt: null,
     sessionExpiredAt: null,
     maintenance: false,
-    maintenanceMessage: ""
+    maintenanceMessage: "",
+    version: null
   };
 
   var listeners = [];
@@ -117,6 +118,7 @@
         state.available = Boolean(data.ok && data.db);
         state.maintenance = Boolean(data.maintenance);
         state.maintenanceMessage = data.maintenanceMessage || "";
+        if (data.version) { state.version = data.version; }
         emit();
         return state.available;
       })
@@ -306,11 +308,12 @@
   });
   window.addEventListener("focus", pull);
   window.addEventListener("online", pull);
+  /* 状态自动刷新：维护开关、账号会话（封禁/强制下线）15 秒内感知 */
   setInterval(function () {
     if (document.hidden) { return; }
-    if (state.available === false) { probe(true); }
+    probe(true);
     pull();
-  }, 30000);
+  }, 15000);
 
   Store.setPersistHook(schedulePush);
 
