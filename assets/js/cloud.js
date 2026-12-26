@@ -3,7 +3,9 @@
    - 后端可用时账号注册/登录走云端，数据（设置/战绩/对局库）自动同步；
    - 后端不可用（GitHub Pages 镜像、file://、断网）时静默回退本地账号；
    - 本地永远先存 localStorage，云端同步是异步的，断网不影响游玩，
-     恢复联网后下一次保存会自动补推。
+     恢复联网后下一次保存会自动补推；
+   - 自动同步双向：本地变更防抖推送，切回页面/聚焦/联网/每分钟自动拉取
+     其他设备的更新（版本号比对，无变化不打扰）。
    ========================================================================== */
 (function () {
   "use strict";
@@ -28,7 +30,8 @@
     lastSyncAt: null,
     syncing: false,
     dirty: false,
-    error: null
+    error: null,
+    pulledAt: null
   };
 
   var listeners = [];
@@ -36,6 +39,16 @@
     listeners.forEach(function (fn) {
       try { fn(state); } catch (e) { /* 监听器出错不影响同步 */ }
     });
+  }
+
+  /* 应用云端数据期间抑制自动回推，避免两台设备互相乒乓同步 */
+  var applyingRemote = false;
+  function withRemote(fn) {
+    applyingRemote = true;
+    try { return fn(); } finally { applyingRemote = false; }
+  }
+  function applyRemote(data) {
+    withRemote(function () { Store.applySnapshot(data); });
   }
 
   function lsGet(k) {
@@ -114,9 +127,11 @@
     state.username = data.user.username;
     state.version = data.version || 0;
     state.error = null;
-    Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role);
+    withRemote(function () {
+      Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role);
+    });
     if (data.data) {
-      Store.applySnapshot(data.data);
+      applyRemote(data.data);
       state.lastSyncAt = Date.now();
       saveMeta();
       emit();
@@ -185,9 +200,11 @@
         }
         state.username = data.user.username;
         state.version = data.version || 0;
-        Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role);
+        withRemote(function () {
+          Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role);
+        });
         if (data.data) {
-          Store.applySnapshot(data.data);
+          applyRemote(data.data);
         }
         state.lastSyncAt = Date.now();
         saveMeta();
@@ -199,6 +216,7 @@
 
   var pushTimer = null;
   function schedulePush() {
+    if (applyingRemote) { return; }
     if (!token() || !state.username) { return; }
     state.dirty = true;
     emit();
@@ -228,7 +246,7 @@
       if (data.conflict) {
         /* 其他设备先更新了：合并云端数据后重试一次 */
         state.version = data.version || 0;
-        if (data.data) { Store.applySnapshot(data.data); }
+        if (data.data) { applyRemote(data.data); }
         emit();
         return push(true);
       }
@@ -243,6 +261,49 @@
     });
   }
 
+  var pulling = false;
+  /** 拉取其他设备的更新：云端版本更新时才应用 */
+  function pull() {
+    if (!token() || !state.username || pulling) { return Promise.resolve(false); }
+    if (state.dirty) { return push(false); }
+    pulling = true;
+    return request("/api/me").then(function (data) {
+      pulling = false;
+      if (!data.ok) {
+        if (data._status === 401) { return logout().then(function () { return false; }); }
+        return false;
+      }
+      if ((data.version || 0) > state.version) {
+        state.username = data.user.username;
+        state.version = data.version || 0;
+        withRemote(function () {
+          Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role);
+        });
+        if (data.data) { applyRemote(data.data); }
+        state.lastSyncAt = Date.now();
+        state.pulledAt = Date.now();
+        state.error = null;
+        saveMeta();
+        emit();
+        return true;
+      }
+      return false;
+    }).catch(function () {
+      pulling = false;
+      return false;
+    });
+  }
+
+  /* 自动拉取：切回页面、窗口聚焦、恢复联网、页面可见时每分钟检查 */
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) { pull(); }
+  });
+  window.addEventListener("focus", pull);
+  window.addEventListener("online", pull);
+  setInterval(function () {
+    if (!document.hidden) { pull(); }
+  }, 60000);
+
   Store.setPersistHook(schedulePush);
 
   window.Cloud = {
@@ -254,6 +315,7 @@
     logout: logout,
     restore: restore,
     pushNow: function () { return push(true); },
+    pullNow: pull,
     onChange: function (fn) { listeners.push(fn); }
   };
 

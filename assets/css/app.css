@@ -400,6 +400,7 @@ html[data-theme="dark"] .panel::after { background: linear-gradient(180deg, rgba
   top: 72px;
 }
 .board-area { display: flex; justify-content: center; }
+.board { touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
 .board-shell {
   position: relative;
   display: grid;
@@ -890,21 +891,36 @@ html[data-motion="off"] .toast { transition: none; }
   .board-shell { max-width: min(620px, 100%); }
 }
 @media (max-width: 640px) {
-  .page-inner { padding: 14px; }
-  .game-layout { padding: 12px; gap: 12px; }
+  .page-inner { padding: 14px 14px calc(20px + env(safe-area-inset-bottom)); }
+  .game-layout { padding: 10px 10px calc(16px + env(safe-area-inset-bottom)); gap: 12px; }
+  .game-main { gap: 8px; }
   .topbar { padding: 8px 12px; gap: 8px; }
   .brand-sub { display: none; }
+  .brand-title { font-size: calc(15px * var(--font-scale)); }
+  .user-pill { max-width: 42vw; }
+  .user-pill > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hero { flex-direction: column; align-items: flex-start; }
   .hero-title { font-size: calc(21px * var(--font-scale)); }
-  .status-bar { height: 52px; min-height: 52px; max-height: 52px; padding: 0 10px; }
-  .sb-center { min-width: 96px; }
-  .sb-note { max-width: 120px; }
-  .board-shell { grid-template-columns: 14px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 14px; max-width: 100%; }
+  .game-head-summary { font-size: calc(13px * var(--font-scale)); }
+  .status-bar { height: 52px; min-height: 52px; max-height: 52px; padding: 0 8px; gap: 6px; }
+  .sb-center { min-width: 84px; }
+  .sb-note { max-width: 96px; }
+  .sb-avatar { width: 26px; height: 26px; }
+  /* 棋盘尽量占满宽度，但给状态条与操作按钮留出同屏空间 */
+  .board-shell { grid-template-columns: 14px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 14px; max-width: min(100%, calc(100dvh - 300px)); }
   .coords { font-size: calc(9px * var(--font-scale)); }
+  .board-actions { gap: 6px; }
+  .board-actions .btn { flex: 1 1 calc(25% - 6px); justify-content: center; min-height: 40px; padding: 8px 4px; }
   .card-grid { grid-template-columns: 1fr; }
   .stat-row { grid-template-columns: 1fr 1fr; }
-  .btn { padding: 8px 11px; font-size: calc(12.5px * var(--font-scale)); }
+  .btn { padding: 9px 12px; font-size: calc(12.5px * var(--font-scale)); min-height: 38px; }
+  .chip { padding: 9px 13px; min-height: 38px; }
+  .tab { padding: 10px 4px; min-height: 40px; }
+  .menu-item { min-height: 44px; }
+  /* iOS 聚焦输入框时字号小于 16px 会自动放大页面 */
+  .input, select.input { font-size: 16px; }
   .modal-card { max-width: 100%; }
+  .toast { bottom: calc(18px + env(safe-area-inset-bottom)); }
 }
 
 /* 打印/无网络兜底字体 */

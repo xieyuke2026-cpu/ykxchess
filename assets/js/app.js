@@ -1624,8 +1624,19 @@
   function init() {
     Store.applyTheme();
     if (window.Cloud) {
-      Cloud.onChange(function () {
+      var lastPulledAt = null;
+      Cloud.onChange(function (state) {
         if (el("cloudStatus")) { el("cloudStatus").textContent = cloudStatusText(); }
+        /* 自动同步拉到了其他设备的更新：刷新当前页（不动进行中的对局） */
+        if (state && state.pulledAt && state.pulledAt !== lastPulledAt) {
+          lastPulledAt = state.pulledAt;
+          renderAcctChip();
+          if (S.route === "home") { renderHome(); }
+          if (S.route === "account") { renderAccount(); }
+          if (S.route === "settings") { renderSettings(); }
+          if (S.route === "game" && S.game) { renderStatusBar(); renderTabs(); }
+          UI.toast("已同步云端最新数据");
+        }
       });
     }
     el("menuBtn").addEventListener("click", function () { openMenu(true); });
