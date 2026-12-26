@@ -433,6 +433,7 @@ async function insertRoom(db, fields) {
 
 const DEFAULT_ROOM_DAILY_LIMIT = 20;
 const DEV_ELO = 676767; // 开发者专属 ELO（67）
+const WAITING_ROOM_TTL_MS = 10 * 60000; // 等待中的房间 10 分钟无人加入自动取消
 
 function userPermissions(user) {
   let parsed = {};
@@ -519,6 +520,11 @@ async function roomForParticipant(db, request, code) {
 async function handleGetRoom(db, request, code) {
   const { user, row, error } = await roomForParticipant(db, request, code);
   if (error) return error;
+  if (row.status === "waiting" && Date.now() - row.created_at > WAITING_ROOM_TTL_MS) {
+    await db.prepare("DELETE FROM messages WHERE room_code = ?").bind(code).run();
+    await db.prepare("DELETE FROM rooms WHERE id = ?").bind(row.id).run();
+    return fail(410, "等待超时，房间已自动取消");
+  }
   if (applyClock(row, Date.now()) && row.status === "finished") {
     await finishRoom(db, row);
   }
@@ -670,6 +676,7 @@ async function handleRoomRematch(db, request, code) {
 }
 
 async function handleMyRooms(db, request) {
+  await expireWaitingRooms(db);
   const user = await authUser(db, request);
   if (!user) return fail(401, "登录已过期，请重新登录");
   const rows = await db
@@ -970,6 +977,7 @@ async function handleAdminMute(db, request, id) {
 /* ---------------- 公开大厅 / 自动匹配 / 观战 ---------------- */
 
 async function handleLobby(db, request) {
+  await expireWaitingRooms(db);
   const user = await authUser(db, request);
   if (!user) return fail(401, "登录已过期，请重新登录");
   const rows = await db
@@ -988,6 +996,7 @@ async function handleLobby(db, request) {
 }
 
 async function handleMatchmaking(db, request) {
+  await expireWaitingRooms(db);
   const user = await authUser(db, request);
   if (!user) return fail(401, "登录已过期，请重新登录");
   if (!userPermissions(user).online && user.role !== "developer") {
@@ -1158,6 +1167,15 @@ async function handleRoomCancel(db, request, code) {
   await db.prepare("DELETE FROM messages WHERE room_code = ?").bind(code).run();
   await db.prepare("DELETE FROM rooms WHERE id = ?").bind(row.id).run();
   return json({ ok: true });
+}
+
+
+async function expireWaitingRooms(db) {
+  const cutoff = Date.now() - WAITING_ROOM_TTL_MS;
+  await db.prepare(
+    "DELETE FROM messages WHERE room_code IN (SELECT code FROM rooms WHERE status = 'waiting' AND created_at < ?)"
+  ).bind(cutoff).run();
+  await db.prepare("DELETE FROM rooms WHERE status = 'waiting' AND created_at < ?").bind(cutoff).run();
 }
 
 export async function onRequest(context) {

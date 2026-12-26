@@ -540,7 +540,7 @@
     var timeLabel = g.timeMinutes > 0 ? g.timeMinutes + " 分钟" : "不限时";
     var summary = g.mode === "online"
       ? "联机对战 · 房间 " + g.roomCode + " · " + timeLabel +
-        (g.roomStatus === "waiting" ? " · 等待对手加入" : "")
+        (g.roomStatus === "waiting" ? " · 等待对手加入（10 分钟无人加入自动取消）" : "")
       : g.mode === "pvp"
       ? "双人对战 · " + timeLabel
       : g.mode === "endgame"
@@ -1411,7 +1411,18 @@
     var startedWaiting = Date.now();
     onlineApi("/api/rooms/" + g.roomCode + (g.spectator ? "/spectate" : ""), "GET").then(function (data) {
       if (!S.game || S.game.id !== gameId) { return; }
-      if (!data.ok) { scheduleOnlinePoll(4000); return; }
+      if (!data.ok) {
+        if (g.roomStatus === "waiting" && /自动取消|不存在/.test(data.error || "")) {
+          UI.toast(data.error || "房间已取消");
+          stopOnlinePoll();
+          stopChatPoll();
+          S.game = null;
+          go("online");
+          return;
+        }
+        scheduleOnlinePoll(4000);
+        return;
+      }
       var room = data.room;
       var changed = room.moves.length !== g.records.length ||
         room.status !== g.roomStatus || room.drawOfferBy !== g.drawOfferBy;

@@ -183,6 +183,19 @@ function fakeDb() {
           if (u) u.role = args[0];
           return { meta: {} };
         }
+        if (sql.startsWith("DELETE FROM messages") && sql.includes("SELECT code FROM rooms")) {
+          const codes = rooms.filter((r) => r.status === "waiting" && r.created_at < args[0]).map((r) => r.code);
+          for (let i = messages.length - 1; i >= 0; i--) {
+            if (codes.includes(messages[i].room_code)) messages.splice(i, 1);
+          }
+          return { meta: {} };
+        }
+        if (sql.startsWith("DELETE FROM rooms") && sql.includes("status = 'waiting'")) {
+          for (let i = rooms.length - 1; i >= 0; i--) {
+            if (rooms[i].status === "waiting" && rooms[i].created_at < args[0]) rooms.splice(i, 1);
+          }
+          return { meta: {} };
+        }
         if (sql.startsWith("DELETE FROM messages")) {
           for (let i = messages.length - 1; i >= 0; i--) {
             if (messages[i].room_code === args[0]) messages.splice(i, 1);
