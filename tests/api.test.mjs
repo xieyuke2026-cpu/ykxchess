@@ -9,7 +9,9 @@ function fakeDb() {
   const sessions = new Map();
   const data = new Map();
   const guard = new Map();
+  const rooms = [];
   let nextId = 1;
+  let nextRoomId = 1;
 
   function prepare(sql) {
     let args = [];
@@ -19,6 +21,16 @@ function fakeDb() {
         return stmt;
       },
       async first() {
+        if (sql.includes("AS data_rows")) {
+          return {
+            users: users.length,
+            sessions: sessions.size,
+            rooms: rooms.length,
+            active_rooms: rooms.filter((r) => r.status === "active").length,
+            waiting_rooms: rooms.filter((r) => r.status === "waiting").length,
+            data_rows: data.size,
+          };
+        }
         if (sql.includes("FROM users WHERE username_lower")) {
           return users.find((u) => u.username_lower === args[0]) || null;
         }
@@ -33,6 +45,19 @@ function fakeDb() {
         }
         if (sql.includes("FROM login_guard")) {
           return guard.get(args[0]) || null;
+        }
+        if (sql.includes("FROM rooms WHERE code")) {
+          return rooms.find((r) => r.code === args[0]) || null;
+        }
+        if (sql.includes("AS users")) {
+          return {
+            users: users.length,
+            sessions: sessions.size,
+            rooms: rooms.length,
+            active_rooms: rooms.filter((r) => r.status === "active").length,
+            waiting_rooms: rooms.filter((r) => r.status === "waiting").length,
+            data_rows: data.size,
+          };
         }
         throw new Error("unexpected first(): " + sql);
       },
@@ -66,12 +91,48 @@ function fakeDb() {
           guard.delete(args[0]);
           return { meta: {} };
         }
+        if (sql.startsWith("INSERT INTO rooms")) {
+          const cols = ["code","white_id","black_id","white_name","black_name","fen","moves","turn","status","result","reason","draw_offer_by","time_minutes","white_ms","black_ms","last_move_at","rematch_code","created_at","updated_at","version"];
+          if (rooms.some((r) => r.code === args[0])) throw new Error("UNIQUE constraint failed");
+          const row = { id: nextRoomId++ };
+          cols.forEach((c, i) => { row[c] = args[i]; });
+          rooms.push(row);
+          return { meta: { last_row_id: row.id } };
+        }
+        if (sql.startsWith("UPDATE rooms SET")) {
+          const cols = ["white_id","black_id","white_name","black_name","fen","moves","turn","status","result","reason","draw_offer_by","white_ms","black_ms","last_move_at","rematch_code","updated_at","version"];
+          const row = rooms.find((r) => r.id === args[args.length - 1]);
+          cols.forEach((c, i) => { row[c] = args[i]; });
+          return { meta: {} };
+        }
+        if (sql.startsWith("UPDATE users SET role")) {
+          const u = users.find((x) => x.id === args[1]);
+          if (u) u.role = args[0];
+          return { meta: {} };
+        }
+        if (sql.startsWith("DELETE FROM rooms")) {
+          const i = rooms.findIndex((r) => r.id === args[0]);
+          if (i >= 0) rooms.splice(i, 1);
+          return { meta: {} };
+        }
         throw new Error("unexpected run(): " + sql);
+      },
+      async all() {
+        if (sql.includes("FROM rooms WHERE white_id")) {
+          return { results: rooms.filter((r) => r.white_id === args[0] || r.black_id === args[0]) };
+        }
+        if (sql.includes("FROM rooms ORDER BY")) {
+          return { results: [...rooms].reverse() };
+        }
+        if (sql.includes("FROM users u LEFT JOIN")) {
+          return { results: users.map((u) => ({ ...u, data_version: null, data_bytes: null, sessions: 0 })) };
+        }
+        throw new Error("unexpected all(): " + sql);
       },
     };
     return stmt;
   }
-  return { prepare, _users: users };
+  return { prepare, _users: users, _rooms: rooms };
 }
 
 function call(db, method, path, body, token) {
@@ -184,4 +245,56 @@ test("hyphen username and developer role", async () => {
   assert.equal(login.body.user.role, "developer");
   const me = await call(db, "GET", "/api/me", undefined, login.body.token);
   assert.equal(me.body.user.role, "developer");
+});
+
+test("online room: create, join, moves validated, resign, rematch", async () => {
+  const db = fakeDb();
+  const a = await call(db, "POST", "/api/auth/register", { username: "alice", password: "secret123" });
+  const b = await call(db, "POST", "/api/auth/register", { username: "bob", password: "secret123" });
+  const created = await call(db, "POST", "/api/rooms", { side: "white", timeMinutes: 10 }, a.body.token);
+  assert.equal(created.status, 200);
+  const code = created.body.room.code;
+  assert.equal(created.body.room.status, "waiting");
+  assert.equal(created.body.room.yourSide, "white");
+
+  const joined = await call(db, "POST", "/api/rooms/join", { code }, b.body.token);
+  assert.equal(joined.body.room.status, "active");
+  assert.equal(joined.body.room.yourSide, "black");
+
+  // 黑方先走被拒，非法走法被拒
+  const wrongTurn = await call(db, "POST", `/api/rooms/${code}/move`, { move: "e7e5", ply: 0 }, b.body.token);
+  assert.equal(wrongTurn.status, 409);
+  const illegal = await call(db, "POST", `/api/rooms/${code}/move`, { move: "e2e5", ply: 0 }, a.body.token);
+  assert.equal(illegal.status, 400);
+
+  const m1 = await call(db, "POST", `/api/rooms/${code}/move`, { move: "e2e4", ply: 0 }, a.body.token);
+  assert.equal(m1.status, 200);
+  assert.equal(m1.body.room.turn, "black");
+  const m2 = await call(db, "POST", `/api/rooms/${code}/move`, { move: "e7e5", ply: 1 }, b.body.token);
+  assert.equal(m2.body.room.moves.length, 2);
+
+  // 求和：白提议、黑接受
+  await call(db, "POST", `/api/rooms/${code}/draw`, { action: "offer" }, a.body.token);
+  const drawn = await call(db, "POST", `/api/rooms/${code}/draw`, { action: "accept" }, b.body.token);
+  assert.equal(drawn.body.room.status, "finished");
+  assert.equal(drawn.body.room.result, "1/2-1/2");
+
+  // 再来一局交换执子
+  const rematch = await call(db, "POST", `/api/rooms/${code}/rematch`, {}, a.body.token);
+  assert.equal(rematch.body.room.status, "active");
+  assert.equal(rematch.body.room.yourSide, "black");
+  assert.notEqual(rematch.body.room.code, code);
+});
+
+test("admin endpoints require developer role", async () => {
+  const db = fakeDb();
+  const reg = await call(db, "POST", "/api/auth/register", { username: "boss", password: "secret123" });
+  const denied = await call(db, "GET", "/api/admin/overview", undefined, reg.body.token);
+  assert.equal(denied.status, 403);
+  db._users[0].role = "developer";
+  const overview = await call(db, "GET", "/api/admin/overview", undefined, reg.body.token);
+  assert.equal(overview.status, 200);
+  assert.equal(overview.body.counts.users, 1);
+  const users = await call(db, "GET", "/api/admin/users", undefined, reg.body.token);
+  assert.equal(users.body.users[0].username, "boss");
 });

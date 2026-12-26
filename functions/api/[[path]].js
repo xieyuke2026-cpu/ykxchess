@@ -7,6 +7,15 @@
      POST   /api/auth/logout     登出（吊销当前会话）
      GET    /api/me              当前账号 + 云端数据
      PUT    /api/data            保存云端数据 { data, version }（乐观锁）
+     POST   /api/rooms           创建联机房间 { side, timeMinutes }
+     POST   /api/rooms/join      凭邀请码加入 { code }
+     GET    /api/rooms/mine      我的房间列表
+     GET    /api/rooms/:code     房间状态（轮询）
+     POST   /api/rooms/:code/move    走子 { move, ply }（服务器校验合法性）
+     POST   /api/rooms/:code/resign  认输
+     POST   /api/rooms/:code/draw    求和 { action: offer/accept/decline }
+     POST   /api/rooms/:code/rematch 再来一局（交换执子）
+     /api/admin/*                数据管理器接口（仅 developer 角色）
    鉴权：Authorization: Bearer <token>；token 只以 SHA-256 哈希存库。
    密码：PBKDF2-SHA256（10 万轮）+ 随机盐，明文不落库、不回传。
    需要在 Pages 项目里绑定 D1 数据库，变量名 DB（见 DEPLOY.md）。
@@ -20,7 +29,7 @@ const LOCK_MINUTES = 10;
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Authorization, Content-Type",
   "Access-Control-Max-Age": "86400",
 };
@@ -288,6 +297,440 @@ async function handlePutData(db, request) {
   return json({ ok: true, version: nextVersion, updatedAt: now });
 }
 
+
+/* ---------------- 联机对战房间 ---------------- */
+
+import "../../assets/js/engine.js";
+const Engine = globalThis.ChessEngine;
+const INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+const ROOM_CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+function roomCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  return [...bytes].map((b) => ROOM_CODE_CHARS[b % ROOM_CODE_CHARS.length]).join("");
+}
+
+function parseMoves(row) {
+  try {
+    const m = JSON.parse(row.moves || "[]");
+    return Array.isArray(m) ? m : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 计算当前剩余时间（毫秒）；超时则就地判负并返回 true 表示刚结束 */
+function applyClock(row, now) {
+  if (row.status !== "active" || !row.time_minutes) return false;
+  const elapsed = Math.max(0, now - (row.last_move_at || now));
+  if (row.turn === "white") row.white_ms = Math.max(0, row.white_ms - elapsed);
+  else row.black_ms = Math.max(0, row.black_ms - elapsed);
+  row.last_move_at = now;
+  const remain = row.turn === "white" ? row.white_ms : row.black_ms;
+  if (remain <= 0) {
+    row.status = "finished";
+    row.result = row.turn === "white" ? "0-1" : "1-0";
+    row.reason = (row.turn === "white" ? "白方" : "黑方") + "超时";
+    return true;
+  }
+  return false;
+}
+
+function publicRoom(row, userId) {
+  const now = Date.now();
+  const view = { ...row };
+  applyClock(view, now);
+  return {
+    code: view.code,
+    status: view.status,
+    white: view.white_id ? { username: view.white_name } : null,
+    black: view.black_id ? { username: view.black_name } : null,
+    yourSide: view.white_id === userId ? "white" : view.black_id === userId ? "black" : null,
+    fen: view.fen,
+    moves: parseMoves(view),
+    turn: view.turn,
+    result: view.result,
+    reason: view.reason,
+    drawOfferBy: view.draw_offer_by
+      ? view.draw_offer_by === view.white_id
+        ? "white"
+        : "black"
+      : null,
+    timeMinutes: view.time_minutes,
+    whiteMs: view.time_minutes ? view.white_ms : null,
+    blackMs: view.time_minutes ? view.black_ms : null,
+    rematchCode: view.rematch_code || null,
+    createdAt: view.created_at,
+    updatedAt: view.updated_at,
+    serverNow: now,
+  };
+}
+
+async function loadRoom(db, code) {
+  return db.prepare("SELECT * FROM rooms WHERE code = ?").bind(code).first();
+}
+
+async function saveRoom(db, row) {
+  row.updated_at = Date.now();
+  row.version = (row.version || 0) + 1;
+  await db
+    .prepare(
+      "UPDATE rooms SET white_id=?, black_id=?, white_name=?, black_name=?, fen=?, moves=?, turn=?, " +
+        "status=?, result=?, reason=?, draw_offer_by=?, white_ms=?, black_ms=?, last_move_at=?, " +
+        "rematch_code=?, updated_at=?, version=? WHERE id=?"
+    )
+    .bind(
+      row.white_id, row.black_id, row.white_name, row.black_name, row.fen, row.moves, row.turn,
+      row.status, row.result, row.reason, row.draw_offer_by, row.white_ms, row.black_ms,
+      row.last_move_at, row.rematch_code, row.updated_at, row.version, row.id
+    )
+    .run();
+}
+
+async function insertRoom(db, fields) {
+  const now = Date.now();
+  const row = {
+    code: roomCode(),
+    white_id: null, black_id: null, white_name: null, black_name: null,
+    fen: INITIAL_FEN, moves: "[]", turn: "white", status: "waiting",
+    result: null, reason: null, draw_offer_by: null,
+    time_minutes: 0, white_ms: 0, black_ms: 0, last_move_at: now,
+    rematch_code: null, created_at: now, updated_at: now, version: 1,
+    ...fields,
+  };
+  if (row.time_minutes > 0) {
+    row.white_ms = row.time_minutes * 60000;
+    row.black_ms = row.time_minutes * 60000;
+  }
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      const inserted = await db
+        .prepare(
+          "INSERT INTO rooms (code, white_id, black_id, white_name, black_name, fen, moves, turn, status, " +
+            "result, reason, draw_offer_by, time_minutes, white_ms, black_ms, last_move_at, rematch_code, " +
+            "created_at, updated_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        )
+        .bind(
+          row.code, row.white_id, row.black_id, row.white_name, row.black_name, row.fen, row.moves,
+          row.turn, row.status, row.result, row.reason, row.draw_offer_by, row.time_minutes,
+          row.white_ms, row.black_ms, row.last_move_at, row.rematch_code, row.created_at,
+          row.updated_at, row.version
+        )
+        .run();
+      row.id = inserted.meta.last_row_id;
+      return row;
+    } catch {
+      row.code = roomCode();
+    }
+  }
+  return null;
+}
+
+async function handleCreateRoom(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  const body = (await readJson(request)) || {};
+  let side = ["white", "black", "random"].includes(body.side) ? body.side : "white";
+  if (side === "random") side = Math.random() < 0.5 ? "white" : "black";
+  const timeMinutes = [0, 3, 5, 10, 15, 30].includes(body.timeMinutes) ? body.timeMinutes : 0;
+  const fields = { time_minutes: timeMinutes };
+  if (side === "white") { fields.white_id = user.id; fields.white_name = user.nickname; }
+  else { fields.black_id = user.id; fields.black_name = user.nickname; }
+  const row = await insertRoom(db, fields);
+  if (!row) return fail(500, "创建房间失败，稍后再试");
+  return json({ ok: true, room: publicRoom(row, user.id) });
+}
+
+async function handleJoinRoom(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  const body = (await readJson(request)) || {};
+  const code = String(body.code || "").trim().toUpperCase();
+  const row = await loadRoom(db, code);
+  if (!row) return fail(404, "房间不存在，检查一下邀请码");
+  if (row.white_id === user.id || row.black_id === user.id) {
+    return json({ ok: true, room: publicRoom(row, user.id) });
+  }
+  if (row.status !== "waiting") return fail(409, "这个房间已经开局或结束了");
+  if (!row.white_id) { row.white_id = user.id; row.white_name = user.nickname; }
+  else if (!row.black_id) { row.black_id = user.id; row.black_name = user.nickname; }
+  else return fail(409, "房间已满");
+  row.status = "active";
+  row.last_move_at = Date.now();
+  await saveRoom(db, row);
+  return json({ ok: true, room: publicRoom(row, user.id) });
+}
+
+async function roomForParticipant(db, request, code) {
+  const user = await authUser(db, request);
+  if (!user) return { error: fail(401, "登录已过期，请重新登录") };
+  const row = await loadRoom(db, code);
+  if (!row) return { error: fail(404, "房间不存在") };
+  if (row.white_id !== user.id && row.black_id !== user.id) {
+    return { error: fail(403, "你不在这个房间里") };
+  }
+  return { user, row };
+}
+
+async function handleGetRoom(db, request, code) {
+  const { user, row, error } = await roomForParticipant(db, request, code);
+  if (error) return error;
+  if (applyClock(row, Date.now()) && row.status === "finished") {
+    await saveRoom(db, row);
+  }
+  return json({ ok: true, room: publicRoom(row, user.id) });
+}
+
+function insufficientMaterial(board) {
+  const pieces = [];
+  for (const rank of board) for (const p of rank) {
+    if (p && p.toUpperCase() !== "K") pieces.push(p.toUpperCase());
+  }
+  return pieces.length === 0 || (pieces.length === 1 && "BN".includes(pieces[0]));
+}
+
+async function handleRoomMove(db, request, code) {
+  const { user, row, error } = await roomForParticipant(db, request, code);
+  if (error) return error;
+  const body = (await readJson(request)) || {};
+  const coord = String(body.move || "").trim().toLowerCase();
+  if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(coord)) return fail(400, "走法格式不正确");
+  if (row.status === "waiting") return fail(409, "对手还没加入");
+  if (row.status !== "active") return fail(409, "对局已结束");
+  const mySide = row.white_id === user.id ? "white" : "black";
+  if (row.turn !== mySide) return fail(409, "还没轮到你");
+  const moves = parseMoves(row);
+  if (Number.isInteger(body.ply) && body.ply !== moves.length) {
+    return json({ ok: false, error: "局面已更新", room: publicRoom(row, user.id) }, 409);
+  }
+  const now = Date.now();
+  if (applyClock(row, now)) {
+    await saveRoom(db, row);
+    return json({ ok: false, error: "超时了", room: publicRoom(row, user.id) }, 409);
+  }
+  const st = Engine.stateFromFEN(row.fen);
+  if (!st) return fail(500, "局面数据损坏");
+  const legal = Engine.legalMoves(st);
+  const FILES = "abcdefgh";
+  const move = legal.find((m) => {
+    const c = FILES[m.fc] + (8 - m.fr) + FILES[m.mv.c] + (8 - m.mv.r) +
+      (m.mv.promote ? String(m.mv.promote).toLowerCase() : "");
+    return c === coord;
+  });
+  if (!move) return fail(400, "这步棋不合法");
+  const next = Engine.applyMove(st, move);
+  moves.push(coord);
+  row.moves = JSON.stringify(moves);
+  row.fen = Engine.fenFromState(next);
+  row.turn = next.turn;
+  row.draw_offer_by = null;
+  row.last_move_at = now;
+
+  const replies = Engine.legalMoves(next);
+  if (replies.length === 0) {
+    row.status = "finished";
+    if (Engine.quickInCheck(next.board, next.turn)) {
+      row.result = next.turn === "white" ? "0-1" : "1-0";
+      row.reason = "将杀";
+    } else {
+      row.result = "1/2-1/2";
+      row.reason = "逼和";
+    }
+  } else if (insufficientMaterial(next.board)) {
+    row.status = "finished"; row.result = "1/2-1/2"; row.reason = "子力不足判和";
+  } else if ((next.halfmoveClock || 0) >= 100) {
+    row.status = "finished"; row.result = "1/2-1/2"; row.reason = "50 步规则判和";
+  } else {
+    /* 三次重复：重放全部走法数局面出现次数 */
+    let replay = Engine.initialState();
+    const counts = {};
+    const keyOf = (s) => Engine.fenFromState(s).split(" ").slice(0, 4).join(" ");
+    counts[keyOf(replay)] = 1;
+    let repeated = false;
+    for (const c of moves) {
+      const lm = Engine.legalMoves(replay).find((m) => {
+        const cc = FILES[m.fc] + (8 - m.fr) + FILES[m.mv.c] + (8 - m.mv.r) +
+          (m.mv.promote ? String(m.mv.promote).toLowerCase() : "");
+        return cc === c;
+      });
+      if (!lm) break;
+      replay = Engine.applyMove(replay, lm);
+      const k = keyOf(replay);
+      counts[k] = (counts[k] || 0) + 1;
+      if (counts[k] >= 3) repeated = true;
+    }
+    if (repeated) {
+      row.status = "finished"; row.result = "1/2-1/2"; row.reason = "三次重复判和";
+    }
+  }
+  await saveRoom(db, row);
+  return json({ ok: true, room: publicRoom(row, user.id) });
+}
+
+async function handleRoomResign(db, request, code) {
+  const { user, row, error } = await roomForParticipant(db, request, code);
+  if (error) return error;
+  if (row.status === "active" || row.status === "waiting") {
+    const mySide = row.white_id === user.id ? "white" : "black";
+    row.status = "finished";
+    row.result = mySide === "white" ? "0-1" : "1-0";
+    row.reason = (mySide === "white" ? "白方" : "黑方") + "认输";
+    await saveRoom(db, row);
+  }
+  return json({ ok: true, room: publicRoom(row, user.id) });
+}
+
+async function handleRoomDraw(db, request, code) {
+  const { user, row, error } = await roomForParticipant(db, request, code);
+  if (error) return error;
+  const body = (await readJson(request)) || {};
+  if (row.status !== "active") return fail(409, "对局不在进行中");
+  if (body.action === "offer") {
+    row.draw_offer_by = user.id;
+  } else if (body.action === "accept") {
+    if (!row.draw_offer_by || row.draw_offer_by === user.id) return fail(409, "没有待接受的求和");
+    row.status = "finished";
+    row.result = "1/2-1/2";
+    row.reason = "协议和棋";
+    row.draw_offer_by = null;
+  } else if (body.action === "decline") {
+    row.draw_offer_by = null;
+  } else {
+    return fail(400, "未知操作");
+  }
+  await saveRoom(db, row);
+  return json({ ok: true, room: publicRoom(row, user.id) });
+}
+
+async function handleRoomRematch(db, request, code) {
+  const { user, row, error } = await roomForParticipant(db, request, code);
+  if (error) return error;
+  if (row.status !== "finished") return fail(409, "对局还没结束");
+  if (row.rematch_code) {
+    const existing = await loadRoom(db, row.rematch_code);
+    if (existing) return json({ ok: true, room: publicRoom(existing, user.id) });
+  }
+  const next = await insertRoom(db, {
+    white_id: row.black_id, white_name: row.black_name,
+    black_id: row.white_id, black_name: row.white_name,
+    status: "active", time_minutes: row.time_minutes,
+  });
+  if (!next) return fail(500, "创建房间失败，稍后再试");
+  row.rematch_code = next.code;
+  await saveRoom(db, row);
+  return json({ ok: true, room: publicRoom(next, user.id) });
+}
+
+async function handleMyRooms(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  const rows = await db
+    .prepare("SELECT * FROM rooms WHERE white_id = ? OR black_id = ? ORDER BY updated_at DESC LIMIT 20")
+    .bind(user.id, user.id)
+    .all();
+  return json({ ok: true, rooms: (rows.results || []).map((r) => publicRoom(r, user.id)) });
+}
+
+/* ---------------- 管理员接口（仅 developer） ---------------- */
+
+async function adminUser(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return { error: fail(401, "登录已过期，请重新登录") };
+  if ((user.role || "user") !== "developer") return { error: fail(403, "需要开发者权限") };
+  return { user };
+}
+
+async function handleAdminOverview(db, request) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const now = Date.now();
+  const counts = await db
+    .prepare(
+      "SELECT (SELECT COUNT(*) FROM users) AS users, " +
+        "(SELECT COUNT(*) FROM sessions WHERE expires_at > ?) AS sessions, " +
+        "(SELECT COUNT(*) FROM rooms) AS rooms, " +
+        "(SELECT COUNT(*) FROM rooms WHERE status='active') AS active_rooms, " +
+        "(SELECT COUNT(*) FROM rooms WHERE status='waiting') AS waiting_rooms, " +
+        "(SELECT COUNT(*) FROM user_data) AS data_rows"
+    )
+    .bind(now)
+    .first();
+  return json({ ok: true, counts, serverNow: now });
+}
+
+async function handleAdminUsers(db, request) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const rows = await db
+    .prepare(
+      "SELECT u.id, u.username, u.nickname, u.role, u.created_at, " +
+        "d.version AS data_version, d.updated_at AS data_updated_at, LENGTH(d.data) AS data_bytes, " +
+        "(SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS sessions " +
+        "FROM users u LEFT JOIN user_data d ON d.user_id = u.id ORDER BY u.id"
+    )
+    .bind(Date.now())
+    .all();
+  return json({ ok: true, users: rows.results || [] });
+}
+
+async function handleAdminSetRole(db, request, id) {
+  const { user, error } = await adminUser(db, request);
+  if (error) return error;
+  const body = (await readJson(request)) || {};
+  const role = body.role === "developer" ? "developer" : "user";
+  if (Number(id) === user.id && role !== "developer") {
+    return fail(400, "不能取消自己的开发者权限");
+  }
+  await db.prepare("UPDATE users SET role = ? WHERE id = ?").bind(role, Number(id)).run();
+  return json({ ok: true });
+}
+
+async function handleAdminResetPassword(db, request, id) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const body = (await readJson(request)) || {};
+  const pwErr = validatePassword(body.password);
+  if (pwErr) return fail(400, pwErr);
+  const salt = randomHex(16);
+  const hash = await hashPassword(body.password, salt, PBKDF2_ITERATIONS);
+  await db
+    .prepare("UPDATE users SET salt = ?, pass_hash = ?, iterations = ? WHERE id = ?")
+    .bind(salt, hash, PBKDF2_ITERATIONS, Number(id))
+    .run();
+  await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(Number(id)).run();
+  return json({ ok: true });
+}
+
+async function handleAdminDeleteUser(db, request, id) {
+  const { user, error } = await adminUser(db, request);
+  if (error) return error;
+  if (Number(id) === user.id) return fail(400, "不能删除自己");
+  await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(Number(id)).run();
+  await db.prepare("DELETE FROM user_data WHERE user_id = ?").bind(Number(id)).run();
+  await db.prepare("DELETE FROM users WHERE id = ?").bind(Number(id)).run();
+  return json({ ok: true });
+}
+
+async function handleAdminRooms(db, request) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const rows = await db
+    .prepare("SELECT * FROM rooms ORDER BY updated_at DESC LIMIT 50")
+    .all();
+  return json({
+    ok: true,
+    rooms: (rows.results || []).map((r) => ({ id: r.id, ...publicRoom(r, -1) })),
+  });
+}
+
+async function handleAdminDeleteRoom(db, request, id) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  await db.prepare("DELETE FROM rooms WHERE id = ?").bind(Number(id)).run();
+  return json({ ok: true });
+}
+
+
 export async function onRequest(context) {
   const { request, env } = context;
   if (request.method === "OPTIONS") {
@@ -306,6 +749,31 @@ export async function onRequest(context) {
     if (path === "/api/auth/logout" && request.method === "POST") return await handleLogout(env.DB, request);
     if (path === "/api/me" && request.method === "GET") return await handleMe(env.DB, request);
     if (path === "/api/data" && request.method === "PUT") return await handlePutData(env.DB, request);
+    if (path === "/api/rooms" && request.method === "POST") return await handleCreateRoom(env.DB, request);
+    if (path === "/api/rooms/join" && request.method === "POST") return await handleJoinRoom(env.DB, request);
+    if (path === "/api/rooms/mine" && request.method === "GET") return await handleMyRooms(env.DB, request);
+    const roomMatch = path.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(move|resign|draw|rematch))?$/);
+    if (roomMatch) {
+      const code = roomMatch[1];
+      const action = roomMatch[2];
+      if (!action && request.method === "GET") return await handleGetRoom(env.DB, request, code);
+      if (action === "move" && request.method === "POST") return await handleRoomMove(env.DB, request, code);
+      if (action === "resign" && request.method === "POST") return await handleRoomResign(env.DB, request, code);
+      if (action === "draw" && request.method === "POST") return await handleRoomDraw(env.DB, request, code);
+      if (action === "rematch" && request.method === "POST") return await handleRoomRematch(env.DB, request, code);
+    }
+    if (path === "/api/admin/overview" && request.method === "GET") return await handleAdminOverview(env.DB, request);
+    if (path === "/api/admin/users" && request.method === "GET") return await handleAdminUsers(env.DB, request);
+    if (path === "/api/admin/rooms" && request.method === "GET") return await handleAdminRooms(env.DB, request);
+    const adminUserMatch = path.match(/^\/api\/admin\/users\/(\d+)\/(role|reset-password)$/);
+    if (adminUserMatch && request.method === "POST") {
+      if (adminUserMatch[2] === "role") return await handleAdminSetRole(env.DB, request, adminUserMatch[1]);
+      return await handleAdminResetPassword(env.DB, request, adminUserMatch[1]);
+    }
+    const adminDeleteUser = path.match(/^\/api\/admin\/users\/(\d+)$/);
+    if (adminDeleteUser && request.method === "DELETE") return await handleAdminDeleteUser(env.DB, request, adminDeleteUser[1]);
+    const adminDeleteRoom = path.match(/^\/api\/admin\/rooms\/(\d+)$/);
+    if (adminDeleteRoom && request.method === "DELETE") return await handleAdminDeleteRoom(env.DB, request, adminDeleteRoom[1]);
     return fail(404, "接口不存在");
   } catch (err) {
     return fail(500, "服务器出错了，稍后再试");

@@ -33,3 +33,27 @@ CREATE TABLE IF NOT EXISTS login_guard (
   fails INTEGER NOT NULL,
   locked_until INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS rooms (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE,
+  white_id INTEGER REFERENCES users(id),
+  black_id INTEGER REFERENCES users(id),
+  white_name TEXT,
+  black_name TEXT,
+  fen TEXT NOT NULL,
+  moves TEXT NOT NULL DEFAULT '[]',
+  turn TEXT NOT NULL DEFAULT 'white',
+  status TEXT NOT NULL DEFAULT 'waiting',
+  result TEXT,
+  reason TEXT,
+  draw_offer_by INTEGER,
+  time_minutes INTEGER NOT NULL DEFAULT 0,
+  white_ms INTEGER NOT NULL DEFAULT 0,
+  black_ms INTEGER NOT NULL DEFAULT 0,
+  last_move_at INTEGER NOT NULL,
+  rematch_code TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1
+);

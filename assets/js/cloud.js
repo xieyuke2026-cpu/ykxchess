@@ -316,6 +316,9 @@
     restore: restore,
     pushNow: function () { return push(true); },
     pullNow: pull,
+    api: function (path, method, body) {
+      return request(path, { method: method || "GET", body: body });
+    },
     onChange: function (fn) { listeners.push(fn); }
   };
 

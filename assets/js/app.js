@@ -24,6 +24,7 @@
   var ROUTES = [
     { id: "home", label: "首页", ico: "house" },
     { id: "game", label: "对局", ico: "swords" },
+    { id: "online", label: "联机对战", ico: "zap" },
     { id: "endgame", label: "残局训练", ico: "target" },
     { id: "aiinfo", label: "AI 算法说明", ico: "brain" },
     { id: "aitest", label: "AI 测试台", ico: "flask-conical" },
@@ -42,6 +43,7 @@
       timeMinutes: Store.settings.timeMinutes
     },
     aitest: { fen: INITIAL_FEN, depth: 4, timeMs: 1000, busy: false, stopSelfPlay: false },
+    online: { side: "white", timeMinutes: 0, pollTimer: null },
     audioCtx: null
   };
 
@@ -175,6 +177,27 @@
   function finishGame(result, reason) {
     var g = S.game;
     if (!g || g.result) { return; }
+    if (g.mode === "online") {
+      g.result = result;
+      g.reason = reason || "";
+      g.roomStatus = "finished";
+      g.selected = null;
+      g.targets = [];
+      stopClock();
+      stopOnlinePoll();
+      beep(result === "1/2-1/2" ? 440 : 660, 160);
+      if (!g.saved && g.records.length > 0) {
+        g.saved = true;
+        Store.addGame({
+          mode: "online", difficulty: g.difficulty, playerSide: g.playerSide,
+          result: result, reason: g.reason, moves: g.records.length,
+          opening: E.detectOpening(g.records), pgn: buildPgnText(g),
+          fen: E.fenFromState(currentState(g))
+        });
+      }
+      renderGame();
+      return;
+    }
     g.result = result;
     g.reason = reason || "";
     g.selected = null;
@@ -207,8 +230,9 @@
     var user = Store.currentUser();
     var playerName = user ? user.nickname : "Player";
     var aiName = "ykx-chess AI (" + difficultyLabel(g.difficulty) + ")";
-    var white = g.mode === "pvp" ? "White" : (g.playerSide === "white" ? playerName : aiName);
-    var black = g.mode === "pvp" ? "Black" : (g.playerSide === "black" ? playerName : aiName);
+    var oppName = g.mode === "online" ? (g.opponentName || "Opponent") : aiName;
+    var white = g.mode === "pvp" ? "White" : (g.playerSide === "white" ? playerName : oppName);
+    var black = g.mode === "pvp" ? "Black" : (g.playerSide === "black" ? playerName : oppName);
     return E.buildPGN(g.records, {
       result: g.result || "*",
       white: white,
@@ -253,7 +277,7 @@
 
   function maybeAiMove() {
     var g = S.game;
-    if (!g || g.result || g.mode === "pvp" || g.aiBusy) { return; }
+    if (!g || g.result || g.mode === "pvp" || g.mode === "online" || g.aiBusy) { return; }
     var st = currentState(g);
     if (st.turn === g.playerSide) { return; }
     g.aiBusy = true;
@@ -306,7 +330,8 @@
       var now = Date.now();
       var dt = (now - S.game.lastTick) / 1000;
       S.game.lastTick = now;
-      if (S.game.records.length === 0 && S.game.mode !== "pvp") { return; }
+      if (S.game.records.length === 0 && S.game.mode !== "pvp" &&
+          !(S.game.mode === "online" && S.game.roomStatus === "active")) { return; }
       var turn = currentState(S.game).turn;
       S.game.clocks[turn] -= dt;
       if (S.game.clocks[turn] <= 0) {
@@ -375,6 +400,8 @@
     openMenu(false);
     if (route === "home") { renderHome(); }
     if (route === "setup") { renderSetup(); }
+    if (route === "online") { renderOnline(); }
+    if (route !== "game") { stopOnlinePoll(); }
     if (route === "game") { renderGame(); }
     if (route === "endgame") { renderEndgame(); }
     if (route === "aiinfo") { renderAiInfo(); }
@@ -400,6 +427,7 @@
     var cards = [
       { route: "game", mode: "pve", ico: "cpu", title: "人机对战", tag: difficultyLabel(settings().difficulty), desc: "五档难度 AI，开局库与残局知识加持。" },
       { route: "game", mode: "pvp", ico: "users", title: "双人对战", tag: "同屏", desc: "两个人轮流在同一块棋盘上走子。" },
+      { route: "online", ico: "zap", title: "联机对战", tag: "邀请码", desc: "创建房间发邀请码，和朋友真人对弈。" },
       { route: "endgame", ico: "target", title: "残局训练", tag: "KQK / KRK / KBBK", desc: "经典基础残局，引擎最优应招。" },
       { route: "aitest", ico: "flask-conical", title: "AI 测试台", tag: "perft / FEN", desc: "装载局面、跑搜索、做引擎自测。" },
       { route: "aiinfo", ico: "brain", title: "AI 算法说明", tag: "原理", desc: "搜索、评估、开局库与难度设计。" },
@@ -510,12 +538,51 @@
     var head = el("gameHead");
     if (!g || !head) { return; }
     var timeLabel = g.timeMinutes > 0 ? g.timeMinutes + " 分钟" : "不限时";
-    var summary = g.mode === "pvp"
+    var summary = g.mode === "online"
+      ? "联机对战 · 房间 " + g.roomCode + " · " + timeLabel +
+        (g.roomStatus === "waiting" ? " · 等待对手加入" : "")
+      : g.mode === "pvp"
       ? "双人对战 · " + timeLabel
       : g.mode === "endgame"
         ? "残局训练 · " + (g.endgameType || "")
         : "人机对战 · " + difficultyLabel(g.difficulty) + " · 执" +
           (g.playerSide === "white" ? "白" : "黑") + " · " + timeLabel;
+    if (g.mode === "online") {
+      var drawBtns = "";
+      if (g.drawOfferBy && g.drawOfferBy !== g.playerSide && g.roomStatus === "active") {
+        drawBtns = '<button class="btn primary" id="headDrawAccept">接受和棋</button>' +
+          '<button class="btn ghost" id="headDrawDecline">拒绝</button>';
+      }
+      head.innerHTML =
+        '<span class="game-head-summary">' + esc(summary) + "</span>" +
+        '<span class="game-head-actions">' + drawBtns +
+        '<button class="btn ghost" id="headCopyCodeBtn">' + icon("copy") + "<span>复制邀请码</span></button>" +
+        (g.roomStatus === "finished"
+          ? '<button class="btn ghost" id="headRematchBtn">' + icon("refresh-cw") + "<span>再来一局</span></button>"
+          : "") +
+        '<button class="btn ghost" id="headLobbyBtn">' + icon("arrow-left") + "<span>大厅</span></button>" +
+        "</span>";
+      el("headCopyCodeBtn").addEventListener("click", function () {
+        UI.copyText(g.roomCode, "邀请码已复制：" + g.roomCode);
+      });
+      el("headLobbyBtn").addEventListener("click", function () { go("online"); });
+      var rematchBtn = el("headRematchBtn");
+      if (rematchBtn) {
+        rematchBtn.addEventListener("click", function () {
+          onlineApi("/api/rooms/" + g.roomCode + "/rematch", "POST", {}).then(function (data) {
+            if (data.ok) { enterRoom(data.room); }
+            else { UI.toast(data.error || "再来一局失败"); }
+          }).catch(function () { UI.toast("连不上服务器"); });
+        });
+      }
+      var acceptBtn = el("headDrawAccept");
+      if (acceptBtn) {
+        acceptBtn.addEventListener("click", function () { onlineDraw("accept"); });
+        el("headDrawDecline").addEventListener("click", function () { onlineDraw("decline"); });
+      }
+      hydrate();
+      return;
+    }
     head.innerHTML =
       '<span class="game-head-summary">' + esc(summary) + "</span>" +
       '<span class="game-head-actions">' +
@@ -539,6 +606,13 @@
     var user = Store.currentUser();
     if (g.mode === "pvp") {
       return { name: sideLabel(side), sub: "双人对战", avatar: Store.avatarSrc(side === "white" ? 9 : 0) };
+    }
+    if (g.mode === "online" && side !== g.playerSide) {
+      return {
+        name: g.opponentName || "等待对手…",
+        sub: sideLabel(side) + " · 联机",
+        avatar: Store.avatarSrc(0)
+      };
     }
     if (side === g.playerSide) {
       return {
@@ -665,8 +739,8 @@
     var live = g && (g.viewPly === null || g.viewPly === undefined);
     var buttons = [
       { id: "actNew", ico: "refresh-cw", label: "再来一局" },
-      { id: "actUndo", ico: "undo-2", label: "悔棋", disabled: !g || g.records.length === 0 || g.aiBusy },
-      { id: "actHint", ico: "lightbulb", label: "提示", disabled: !g || !!g.result || g.aiBusy || !live },
+      { id: "actUndo", ico: "undo-2", label: "悔棋", disabled: !g || g.records.length === 0 || g.aiBusy || g.mode === "online" },
+      { id: "actHint", ico: "lightbulb", label: "提示", disabled: !g || !!g.result || g.aiBusy || !live || g.mode === "online" },
       { id: "actFlip", ico: "repeat-2", label: "翻转" },
       { id: "actDraw", ico: "message-circle", label: "求和", disabled: !g || !!g.result },
       { id: "actResign", ico: "flag", label: "认输", disabled: !g || !!g.result, cls: "danger" },
@@ -683,7 +757,10 @@
     hydrate();
     function on(id, fn) { var n = el(id); if (n) { n.addEventListener("click", fn); } }
     on("actLive", function () { g.viewPly = null; renderGame(); });
-    on("actNew", restartGame);
+    on("actNew", function () {
+      if (g && g.mode === "online") { go("online"); return; }
+      restartGame();
+    });
     on("actUndo", undoMove);
     on("actHint", requestHint);
     on("actFlip", function () {
@@ -968,14 +1045,17 @@
           UI.qsa("[data-promo]", body).forEach(function (btn) {
             btn.addEventListener("click", function () {
               UI.closeModal();
-              applyRecord(candidates[Number(btn.getAttribute("data-promo"))], false);
+              var chosen = candidates[Number(btn.getAttribute("data-promo"))];
+              if (g.mode === "online") { sendOnlineMove(chosen); }
+              else { applyRecord(chosen, false); }
             });
           });
         }
       });
       return true;
     }
-    applyRecord(candidates[0], false);
+    if (g.mode === "online") { sendOnlineMove(candidates[0]); }
+    else { applyRecord(candidates[0], false); }
     return true;
   }
 
@@ -984,6 +1064,10 @@
     if (!g || g.result || g.aiBusy) { return; }
     if (g.viewPly !== null && g.viewPly !== undefined) {
       UI.toast("正在回看历史局面，点「回到实况」继续对局");
+      return;
+    }
+    if (g.mode === "online" && g.roomStatus !== "active") {
+      UI.toast("等待对手加入，邀请码 " + g.roomCode);
       return;
     }
     if (!isHumanTurn(g)) { return; }
@@ -1039,9 +1123,25 @@
       }).catch(function (err) { UI.toast("提示失败：" + err.message); });
   }
 
+  function onlineDraw(action) {
+    var g = S.game;
+    if (!g || g.mode !== "online") { return; }
+    onlineApi("/api/rooms/" + g.roomCode + "/draw", "POST", { action: action })
+      .then(function (data) {
+        if (!data.ok) { UI.toast(data.error || "操作失败"); return; }
+        if (data.room.status === "finished") { finishOnlineGame(data.room); return; }
+        g.drawOfferBy = data.room.drawOfferBy;
+        if (action === "offer") { UI.toast("已向对方提议和棋"); }
+        renderGame();
+        scheduleOnlinePoll(1500);
+      })
+      .catch(function () { UI.toast("连不上服务器"); });
+  }
+
   function offerDraw() {
     var g = S.game;
     if (!g || g.result) { return; }
+    if (g.mode === "online") { onlineDraw("offer"); return; }
     if (g.mode === "pvp") {
       UI.confirm("同意和棋？", "双人对战：双方同意后本局判和。", "同意和棋", function () {
         finishGame("1/2-1/2", "双方同意和棋");
@@ -1062,11 +1162,292 @@
   function resignGame() {
     var g = S.game;
     if (!g || g.result) { return; }
+    if (g.mode === "online") {
+      UI.confirm("确认认输？", "联机对局认输后本局结束。", "认输", function () {
+        onlineApi("/api/rooms/" + g.roomCode + "/resign", "POST", {}).then(function (data) {
+          if (data.ok) { finishOnlineGame(data.room); }
+          else { UI.toast(data.error || "认输失败"); }
+        }).catch(function () { UI.toast("连不上服务器"); });
+      }, "danger");
+      return;
+    }
     var loser = g.mode === "pvp" ? currentState(g).turn : g.playerSide;
     UI.confirm("确认认输？", sideLabel(loser) + "认输，本局结束。", "认输", function () {
       finishGame(loser === "white" ? "0-1" : "1-0", sideLabel(loser) + "认输");
     }, "danger");
   }
+
+
+  /* ================= 联机对战 ================= */
+
+  function onlineApi(path, method, body) {
+    return window.Cloud.api(path, method, body);
+  }
+
+  function renderOnline() {
+    var panel = el("onlinePanel");
+    var roomsPanel = el("myRoomsPanel");
+    if (!window.Cloud || !Cloud.loggedIn) {
+      panel.innerHTML =
+        '<div class="setup-title">联机对战</div>' +
+        '<div class="setup-sub">联机对战需要云端账号。登录后创建房间，把邀请码发给朋友，对方输入即可开下。</div>' +
+        '<button class="btn primary setup-start" id="onlineLoginBtn">' + icon("log-in") +
+        "<span>去登录 / 注册</span></button>";
+      roomsPanel.innerHTML = "";
+      el("onlineLoginBtn").addEventListener("click", function () { go("account"); });
+      hydrate();
+      return;
+    }
+    panel.innerHTML =
+      '<div class="setup-title">联机对战</div>' +
+      '<div class="setup-sub">创建房间拿到 6 位邀请码，发给朋友；或输入朋友的邀请码加入。走子由服务器校验，断线重进房间可继续。</div>' +
+      '<div class="setup-grid setup-grid-single">' +
+      '<div><div class="field-label">执子</div>' + UI.chipRow("onlineSide", [
+        { id: "white", label: "执白" }, { id: "black", label: "执黑" }, { id: "random", label: "随机" }
+      ], S.online.side) + "</div>" +
+      '<div><div class="field-label">时限</div>' + UI.chipRow("onlineTime", Store.TIME_OPTIONS, S.online.timeMinutes) + "</div>" +
+      "</div>" +
+      '<button class="btn primary setup-start" id="createRoomBtn">' + icon("zap") +
+      "<span>创建房间</span></button>" +
+      '<div class="field" style="margin-top:18px"><div class="field-label">加入房间</div>' +
+      '<div style="display:flex;gap:8px"><input class="input" id="joinCode" placeholder="输入 6 位邀请码" ' +
+      'maxlength="6" style="text-transform:uppercase;letter-spacing:.2em;text-align:center" />' +
+      '<button class="btn" id="joinRoomBtn" style="flex:0 0 auto">加入</button></div></div>';
+    UI.qsa("[data-chip]", panel).forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        var name = chip.getAttribute("data-chip");
+        var value = chip.getAttribute("data-value");
+        if (name === "onlineSide") { S.online.side = value; }
+        if (name === "onlineTime") { S.online.timeMinutes = Number(value); }
+        renderOnline();
+      });
+    });
+    el("createRoomBtn").addEventListener("click", function () {
+      onlineApi("/api/rooms", "POST", { side: S.online.side, timeMinutes: S.online.timeMinutes })
+        .then(function (data) {
+          if (!data.ok) { UI.toast(data.error || "创建失败"); return; }
+          enterRoom(data.room);
+        })
+        .catch(function () { UI.toast("连不上服务器"); });
+    });
+    el("joinRoomBtn").addEventListener("click", function () {
+      var code = el("joinCode").value.trim().toUpperCase();
+      if (code.length !== 6) { UI.toast("邀请码是 6 位"); return; }
+      onlineApi("/api/rooms/join", "POST", { code: code })
+        .then(function (data) {
+          if (!data.ok) { UI.toast(data.error || "加入失败"); return; }
+          enterRoom(data.room);
+        })
+        .catch(function () { UI.toast("连不上服务器"); });
+    });
+    roomsPanel.innerHTML = UI.panelTitle("我的房间", "list-ordered") + '<p class="dim">加载中…</p>';
+    onlineApi("/api/rooms/mine", "GET").then(function (data) {
+      if (!data.ok || !data.rooms.length) {
+        roomsPanel.innerHTML = UI.panelTitle("我的房间", "list-ordered") +
+          '<p class="dim">还没有房间，创建一个邀请朋友吧。</p>';
+        hydrate();
+        return;
+      }
+      roomsPanel.innerHTML = UI.panelTitle("我的房间", "list-ordered") + data.rooms.map(function (r) {
+        var opp = r.yourSide === "white" ? r.black : r.white;
+        var statusText = r.status === "waiting" ? "等待对手加入"
+          : r.status === "active" ? (r.turn === r.yourSide ? "轮到你走" : "等待对方走子")
+          : "已结束 " + (r.result || "");
+        return '<div class="kv"><span class="k">' + esc(r.code) + " · " +
+          esc(opp ? "vs " + opp.username : "暂无对手") + '</span><span class="v">' +
+          esc(statusText) + ' <button class="btn ghost" data-enter-room="' + esc(r.code) + '">进入</button></span></div>';
+      }).join("");
+      UI.qsa("[data-enter-room]", roomsPanel).forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          onlineApi("/api/rooms/" + btn.getAttribute("data-enter-room"), "GET")
+            .then(function (data) {
+              if (data.ok) { enterRoom(data.room); }
+              else { UI.toast(data.error || "进入失败"); }
+            });
+        });
+      });
+      hydrate();
+    }).catch(function () {
+      roomsPanel.innerHTML = UI.panelTitle("我的房间", "list-ordered") +
+        '<p class="dim">加载失败，检查网络后重试。</p>';
+      hydrate();
+    });
+    hydrate();
+  }
+
+  function coordToMove(st, coord) {
+    var legal = E.legalMoves(st);
+    for (var i = 0; i < legal.length; i++) {
+      var m = legal[i];
+      var c = coordOf(m) + (m.mv.promote ? String(m.mv.promote).toLowerCase() : "");
+      if (c === coord) { return m; }
+    }
+    return null;
+  }
+
+  function enterRoom(room) {
+    stopClock();
+    stopOnlinePoll();
+    var g = {
+      id: ++S.gameSeq,
+      mode: "online",
+      playerSide: room.yourSide || "white",
+      difficulty: 2,
+      timeMinutes: room.timeMinutes || 0,
+      endgameType: null,
+      startFen: null,
+      states: [E.initialState()],
+      records: [],
+      result: null,
+      reason: "",
+      selected: null,
+      targets: [],
+      hint: null,
+      viewPly: null,
+      aiBusy: false,
+      saved: false,
+      analysis: null,
+      note: "",
+      clocks: room.timeMinutes > 0
+        ? { white: (room.whiteMs || 0) / 1000, black: (room.blackMs || 0) / 1000 }
+        : null,
+      lastTick: null,
+      timerId: null,
+      startedAt: Date.now(),
+      roomCode: room.code,
+      roomStatus: room.status,
+      opponentName: room.yourSide === "white"
+        ? (room.black ? room.black.username : null)
+        : (room.white ? room.white.username : null),
+      drawOfferBy: room.drawOfferBy,
+      rematchCode: room.rematchCode
+    };
+    S.game = g;
+    room.moves.forEach(function (coord) {
+      var st = currentState(g);
+      var move = coordToMove(st, coord);
+      if (!move) { return; }
+      g.records.push({
+        san: E.sanForMove(st.board, move, true),
+        move: move, side: st.turn, board: st.board, coord: coordOf(move),
+        fromBook: false, fromEndgame: false
+      });
+      g.states.push(E.applyMove(st, move));
+    });
+    if (room.status === "finished") {
+      g.result = room.result;
+      g.reason = room.reason || "";
+      g.saved = true;
+    }
+    go("game");
+    startClock();
+    scheduleOnlinePoll(400);
+  }
+
+  function stopOnlinePoll() {
+    if (S.online.pollTimer) {
+      clearTimeout(S.online.pollTimer);
+      S.online.pollTimer = null;
+    }
+  }
+
+  function scheduleOnlinePoll(delay) {
+    stopOnlinePoll();
+    var g = S.game;
+    if (!g || g.mode !== "online" || S.route !== "game") { return; }
+    if (g.roomStatus === "finished") { return; }
+    var myTurn = g.roomStatus === "active" && currentState(g).turn === g.playerSide;
+    if (myTurn && !g.drawOfferBy) { return; }
+    S.online.pollTimer = setTimeout(pollRoom, delay || 2000);
+  }
+
+  function pollRoom() {
+    var g = S.game;
+    if (!g || g.mode !== "online") { return; }
+    var gameId = g.id;
+    var startedWaiting = Date.now();
+    onlineApi("/api/rooms/" + g.roomCode, "GET").then(function (data) {
+      if (!S.game || S.game.id !== gameId) { return; }
+      if (!data.ok) { scheduleOnlinePoll(4000); return; }
+      var room = data.room;
+      var changed = room.moves.length !== g.records.length ||
+        room.status !== g.roomStatus || room.drawOfferBy !== g.drawOfferBy;
+      if (changed) {
+        var wasWaiting = g.roomStatus === "waiting";
+        var prevResult = g.result;
+        enterRoomPreserving(room);
+        if (wasWaiting && room.status === "active") { UI.toast("对手已加入，开始对局"); }
+        if (!prevResult && room.status === "finished") { finishOnlineGame(room); }
+        return;
+      }
+      /* 对方长考时放慢轮询，省接口额度 */
+      var waited = Date.now() - (g.lastMoveSeenAt || startedWaiting);
+      scheduleOnlinePoll(waited > 30000 ? 5000 : 2000);
+    }).catch(function () {
+      scheduleOnlinePoll(4000);
+    });
+  }
+
+  function enterRoomPreserving(room) {
+    var g = S.game;
+    var savedFlag = g.saved;
+    enterRoom(room);
+    if (S.game) {
+      S.game.saved = savedFlag || S.game.saved;
+      S.game.lastMoveSeenAt = Date.now();
+    }
+  }
+
+  function finishOnlineGame(room) {
+    var g = S.game;
+    if (!g || g.saved) { return; }
+    g.result = room.result;
+    g.reason = room.reason || "";
+    stopClock();
+    beep(room.result === "1/2-1/2" ? 440 : 660, 160);
+    if (g.records.length > 0) {
+      g.saved = true;
+      Store.addGame({
+        mode: "online",
+        difficulty: g.difficulty,
+        playerSide: g.playerSide,
+        result: room.result,
+        reason: g.reason,
+        moves: g.records.length,
+        opening: E.detectOpening(g.records),
+        pgn: buildPgnText(g),
+        fen: E.fenFromState(currentState(g))
+      });
+    }
+    renderGame();
+  }
+
+  function sendOnlineMove(move) {
+    var g = S.game;
+    var coord = coordOf(move) + (move.mv.promote ? String(move.mv.promote).toLowerCase() : "");
+    var ply = g.records.length;
+    applyRecord(move, true);
+    g.lastMoveSeenAt = Date.now();
+    onlineApi("/api/rooms/" + g.roomCode + "/move", "POST", { move: coord, ply: ply })
+      .then(function (data) {
+        if (!S.game || S.game.mode !== "online") { return; }
+        if (data.ok) {
+          S.game.roomStatus = data.room.status;
+          S.game.drawOfferBy = data.room.drawOfferBy;
+          if (data.room.status === "finished") { finishOnlineGame(data.room); return; }
+          scheduleOnlinePoll(1500);
+        } else {
+          UI.toast(data.error || "走子未被服务器接受");
+          if (data.room) { enterRoomPreserving(data.room); }
+          else { pollRoom(); }
+        }
+      })
+      .catch(function () {
+        UI.toast("网络中断，走子可能未同步");
+        scheduleOnlinePoll(2000);
+      });
+  }
+
 
   /* ================= 残局训练 / AI 说明 ================= */
 
