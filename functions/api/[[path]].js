@@ -127,7 +127,7 @@ async function authUser(db, request) {
   if (!match) return null;
   const row = await db
     .prepare(
-      "SELECT u.id, u.username, u.nickname, u.role, u.created_at, u.banned, u.permissions, u.room_daily_limit, s.expires_at " +
+      "SELECT u.id, u.username, u.nickname, u.role, u.created_at, u.banned, u.permissions, u.room_daily_limit, u.member, u.elo, s.expires_at " +
         "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?"
     )
     .bind(await sha256Hex(match[1].trim()))
@@ -138,7 +138,7 @@ async function authUser(db, request) {
 }
 
 function publicUser(row) {
-  return { username: row.username, nickname: row.nickname, role: row.role || "user", createdAt: row.created_at };
+  return { username: row.username, nickname: row.nickname, role: row.role || "user", member: Boolean(row.member), elo: row.elo || 1200, createdAt: row.created_at };
 }
 
 async function loadData(db, userId) {
@@ -192,7 +192,7 @@ async function handleRegister(db, request) {
   return json({
     ok: true,
     token,
-    user: { username, nickname, role: "user", createdAt: now },
+    user: { username, nickname, role: "user", member: false, elo: 1200, createdAt: now },
     data: null,
     version: 0,
     updatedAt: null,
@@ -216,7 +216,7 @@ async function handleLogin(db, request) {
   }
 
   const user = await db
-    .prepare("SELECT id, username, nickname, role, salt, pass_hash, iterations, created_at, banned, ban_reason FROM users WHERE username_lower = ?")
+    .prepare("SELECT id, username, nickname, role, salt, pass_hash, iterations, created_at, banned, ban_reason, member, elo FROM users WHERE username_lower = ?")
     .bind(lower)
     .first();
 
@@ -364,6 +364,7 @@ function publicRoom(row, userId) {
     whiteMs: view.time_minutes ? view.white_ms : null,
     blackMs: view.time_minutes ? view.black_ms : null,
     rematchCode: view.rematch_code || null,
+    isPublic: view.is_public !== 0,
     createdAt: view.created_at,
     updatedAt: view.updated_at,
     serverNow: now,
@@ -381,12 +382,12 @@ async function saveRoom(db, row) {
     .prepare(
       "UPDATE rooms SET white_id=?, black_id=?, white_name=?, black_name=?, fen=?, moves=?, turn=?, " +
         "status=?, result=?, reason=?, draw_offer_by=?, white_ms=?, black_ms=?, last_move_at=?, " +
-        "rematch_code=?, updated_at=?, version=? WHERE id=?"
+        "rematch_code=?, updated_at=?, version=?, elo_applied=? WHERE id=?"
     )
     .bind(
       row.white_id, row.black_id, row.white_name, row.black_name, row.fen, row.moves, row.turn,
       row.status, row.result, row.reason, row.draw_offer_by, row.white_ms, row.black_ms,
-      row.last_move_at, row.rematch_code, row.updated_at, row.version, row.id
+      row.last_move_at, row.rematch_code, row.updated_at, row.version, row.elo_applied || 0, row.id
     )
     .run();
 }
@@ -399,7 +400,7 @@ async function insertRoom(db, fields) {
     fen: INITIAL_FEN, moves: "[]", turn: "white", status: "waiting",
     result: null, reason: null, draw_offer_by: null,
     time_minutes: 0, white_ms: 0, black_ms: 0, last_move_at: now,
-    rematch_code: null, created_at: now, updated_at: now, version: 1, created_by: null,
+    rematch_code: null, created_at: now, updated_at: now, version: 1, created_by: null, is_public: 1, elo_applied: 0,
     ...fields,
   };
   if (row.time_minutes > 0) {
@@ -412,13 +413,13 @@ async function insertRoom(db, fields) {
         .prepare(
           "INSERT INTO rooms (code, white_id, black_id, white_name, black_name, fen, moves, turn, status, " +
             "result, reason, draw_offer_by, time_minutes, white_ms, black_ms, last_move_at, rematch_code, " +
-            "created_at, updated_at, version, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "created_at, updated_at, version, created_by, is_public, elo_applied) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(
           row.code, row.white_id, row.black_id, row.white_name, row.black_name, row.fen, row.moves,
           row.turn, row.status, row.result, row.reason, row.draw_offer_by, row.time_minutes,
           row.white_ms, row.black_ms, row.last_move_at, row.rematch_code, row.created_at,
-          row.updated_at, row.version, row.created_by
+          row.updated_at, row.version, row.created_by, row.is_public, row.elo_applied
         )
         .run();
       row.id = inserted.meta.last_row_id;
@@ -448,10 +449,11 @@ function startOfTodayBeijing(now) {
 }
 
 async function checkRoomCreation(db, user) {
+  if (user.role === "developer") return null;
   const perms = userPermissions(user);
   if (!perms.online) return "你的联机权限已被关闭";
   if (!perms.createRoom) return "你的创建房间权限已被关闭";
-  const limit = user.room_daily_limit == null ? DEFAULT_ROOM_DAILY_LIMIT : user.room_daily_limit;
+  const limit = user.room_daily_limit == null ? (user.member ? 50 : DEFAULT_ROOM_DAILY_LIMIT) : user.room_daily_limit;
   if (limit < 0) return null;
   if (limit === 0) return "你的每日建房上限为 0，无法创建房间";
   const row = await db
@@ -473,7 +475,7 @@ async function handleCreateRoom(db, request) {
   const timeMinutes = [0, 3, 5, 10, 15, 30].includes(body.timeMinutes) ? body.timeMinutes : 0;
   const limitErr = await checkRoomCreation(db, user);
   if (limitErr) return fail(429, limitErr);
-  const fields = { time_minutes: timeMinutes, created_by: user.id };
+  const fields = { time_minutes: timeMinutes, created_by: user.id, is_public: body.isPublic === false ? 0 : 1 };
   if (side === "white") { fields.white_id = user.id; fields.white_name = user.nickname; }
   else { fields.black_id = user.id; fields.black_name = user.nickname; }
   const row = await insertRoom(db, fields);
@@ -484,7 +486,7 @@ async function handleCreateRoom(db, request) {
 async function handleJoinRoom(db, request) {
   const user = await authUser(db, request);
   if (!user) return fail(401, "登录已过期，请重新登录");
-  if (!userPermissions(user).online) return fail(403, "你的联机权限已被关闭");
+  if (!userPermissions(user).online && user.role !== "developer") return fail(403, "你的联机权限已被关闭");
   const body = (await readJson(request)) || {};
   const code = String(body.code || "").trim().toUpperCase();
   const row = await loadRoom(db, code);
@@ -517,7 +519,7 @@ async function handleGetRoom(db, request, code) {
   const { user, row, error } = await roomForParticipant(db, request, code);
   if (error) return error;
   if (applyClock(row, Date.now()) && row.status === "finished") {
-    await saveRoom(db, row);
+    await finishRoom(db, row);
   }
   return json({ ok: true, room: publicRoom(row, user.id) });
 }
@@ -546,7 +548,7 @@ async function handleRoomMove(db, request, code) {
   }
   const now = Date.now();
   if (applyClock(row, now)) {
-    await saveRoom(db, row);
+    await finishRoom(db, row);
     return json({ ok: false, error: "超时了", room: publicRoom(row, user.id) }, 409);
   }
   const st = Engine.stateFromFEN(row.fen);
@@ -604,7 +606,7 @@ async function handleRoomMove(db, request, code) {
       row.status = "finished"; row.result = "1/2-1/2"; row.reason = "三次重复判和";
     }
   }
-  await saveRoom(db, row);
+  await finishRoom(db, row);
   return json({ ok: true, room: publicRoom(row, user.id) });
 }
 
@@ -616,7 +618,7 @@ async function handleRoomResign(db, request, code) {
     row.status = "finished";
     row.result = mySide === "white" ? "0-1" : "1-0";
     row.reason = (mySide === "white" ? "白方" : "黑方") + "认输";
-    await saveRoom(db, row);
+    await finishRoom(db, row);
   }
   return json({ ok: true, room: publicRoom(row, user.id) });
 }
@@ -634,6 +636,8 @@ async function handleRoomDraw(db, request, code) {
     row.result = "1/2-1/2";
     row.reason = "协议和棋";
     row.draw_offer_by = null;
+    await finishRoom(db, row);
+    return json({ ok: true, room: publicRoom(row, user.id) });
   } else if (body.action === "decline") {
     row.draw_offer_by = null;
   } else {
@@ -707,7 +711,7 @@ async function handleAdminUsers(db, request) {
   const rows = await db
     .prepare(
       "SELECT u.id, u.username, u.nickname, u.role, u.created_at, u.banned, u.ban_reason, " +
-        "u.permissions, u.room_daily_limit, " +
+        "u.permissions, u.room_daily_limit, u.member, u.member_application, u.chat_muted, u.elo, u.online_games, " +
         "(SELECT COUNT(*) FROM rooms r WHERE r.created_by = u.id AND r.created_at >= ?) AS rooms_today, " +
         "(SELECT locked_until FROM login_guard g WHERE g.username_lower = u.username_lower) AS locked_until, " +
         "d.version AS data_version, d.updated_at AS data_updated_at, LENGTH(d.data) AS data_bytes, " +
@@ -837,6 +841,310 @@ async function handleAdminDeleteRoom(db, request, id) {
 }
 
 
+
+/* ---------------- ELO / 排行榜 / 会员 ---------------- */
+
+async function applyRoomElo(db, row) {
+  if (row.status !== "finished" || row.elo_applied) return;
+  if (!row.white_id || !row.black_id || !row.result) return;
+  const moves = parseMoves(row);
+  row.elo_applied = 1;
+  if (moves.length < 4) return; // 太短的局不计分，防刷分
+  const white = await db.prepare("SELECT id, elo, online_games FROM users WHERE id = ?").bind(row.white_id).first();
+  const black = await db.prepare("SELECT id, elo, online_games FROM users WHERE id = ?").bind(row.black_id).first();
+  if (!white || !black) return;
+  const scoreW = row.result === "1-0" ? 1 : row.result === "0-1" ? 0 : 0.5;
+  const expectedW = 1 / (1 + Math.pow(10, ((black.elo || 1200) - (white.elo || 1200)) / 400));
+  const kW = (white.online_games || 0) < 30 ? 32 : 16;
+  const kB = (black.online_games || 0) < 30 ? 32 : 16;
+  const deltaW = Math.round(kW * (scoreW - expectedW));
+  const deltaB = Math.round(kB * ((1 - scoreW) - (1 - expectedW)));
+  await db.prepare(
+    "UPDATE users SET elo = ?, online_games = online_games + 1, " +
+    "online_wins = online_wins + ?, online_draws = online_draws + ?, online_losses = online_losses + ? WHERE id = ?"
+  ).bind((white.elo || 1200) + deltaW, scoreW === 1 ? 1 : 0, scoreW === 0.5 ? 1 : 0, scoreW === 0 ? 1 : 0, white.id).run();
+  await db.prepare(
+    "UPDATE users SET elo = ?, online_games = online_games + 1, " +
+    "online_wins = online_wins + ?, online_draws = online_draws + ?, online_losses = online_losses + ? WHERE id = ?"
+  ).bind((black.elo || 1200) + deltaB, scoreW === 0 ? 1 : 0, scoreW === 0.5 ? 1 : 0, scoreW === 1 ? 1 : 0, black.id).run();
+}
+
+async function finishRoom(db, row) {
+  await applyRoomElo(db, row);
+  await saveRoom(db, row);
+}
+
+async function handleLeaderboard(db, request) {
+  const user = await authUser(db, request);
+  const rows = await db
+    .prepare(
+      "SELECT username, nickname, role, member, elo, online_games, online_wins, online_draws, online_losses " +
+      "FROM users WHERE online_games > 0 AND banned = 0 ORDER BY elo DESC, online_games DESC LIMIT 50"
+    )
+    .all();
+  let me = null;
+  if (user) {
+    const mine = await db
+      .prepare("SELECT elo, online_games, member, member_application FROM users WHERE id = ?")
+      .bind(user.id).first();
+    const rankRow = await db
+      .prepare("SELECT COUNT(*) AS n FROM users WHERE online_games > 0 AND banned = 0 AND elo > ?")
+      .bind(mine.elo || 1200).first();
+    const totalRow = await db
+      .prepare("SELECT COUNT(*) AS n FROM users WHERE online_games > 0 AND banned = 0")
+      .first();
+    me = {
+      elo: mine.elo || 1200,
+      games: mine.online_games || 0,
+      member: Boolean(mine.member),
+      application: mine.member_application || null,
+      rank: (mine.online_games || 0) > 0 ? (rankRow.n || 0) + 1 : null,
+      totalRanked: totalRow.n || 0,
+    };
+  }
+  return json({
+    ok: true,
+    leaders: (rows.results || []).map((r, i) => ({
+      rank: i + 1, username: r.username, nickname: r.nickname,
+      role: r.role || "user", member: Boolean(r.member), elo: r.elo || 1200,
+      games: r.online_games, wins: r.online_wins, draws: r.online_draws, losses: r.online_losses,
+    })),
+    me,
+  });
+}
+
+async function handleMemberApply(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  const mine = await db
+    .prepare("SELECT elo, online_games, member, member_application FROM users WHERE id = ?")
+    .bind(user.id).first();
+  if (mine.member) return fail(409, "你已经是会员了");
+  if (mine.member_application === "pending") return fail(409, "申请已提交，等待开发者审批");
+  if ((mine.online_games || 0) < 5) return fail(403, "联机对局满 5 局后才能申请会员");
+  const totalRow = await db
+    .prepare("SELECT COUNT(*) AS n FROM users WHERE online_games > 0 AND banned = 0").first();
+  const rankRow = await db
+    .prepare("SELECT COUNT(*) AS n FROM users WHERE online_games > 0 AND banned = 0 AND elo > ?")
+    .bind(mine.elo || 1200).first();
+  const rank = (rankRow.n || 0) + 1;
+  const cutoff = Math.max(1, Math.ceil((totalRow.n || 0) * 0.05));
+  if (rank > cutoff) {
+    return fail(403, `会员申请需 ELO 排名全服前 5%（当前第 ${rank} 名 / 共 ${totalRow.n} 人，前 ${cutoff} 名可申请）`);
+  }
+  await db.prepare("UPDATE users SET member_application = 'pending' WHERE id = ?").bind(user.id).run();
+  return json({ ok: true, rank, totalRanked: totalRow.n });
+}
+
+async function handleAdminMember(db, request, id) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const body = (await readJson(request)) || {};
+  const action = body.action;
+  if (action === "approve" || action === "add") {
+    await db.prepare("UPDATE users SET member = 1, member_since = ?, member_application = 'approved' WHERE id = ?")
+      .bind(Date.now(), Number(id)).run();
+  } else if (action === "reject") {
+    await db.prepare("UPDATE users SET member_application = 'rejected' WHERE id = ?").bind(Number(id)).run();
+  } else if (action === "remove") {
+    await db.prepare("UPDATE users SET member = 0, member_application = NULL WHERE id = ?").bind(Number(id)).run();
+  } else {
+    return fail(400, "未知操作");
+  }
+  return json({ ok: true });
+}
+
+async function handleAdminMute(db, request, id) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const body = (await readJson(request)) || {};
+  await db.prepare("UPDATE users SET chat_muted = ? WHERE id = ?")
+    .bind(body.muted ? 1 : 0, Number(id)).run();
+  return json({ ok: true });
+}
+
+/* ---------------- 公开大厅 / 自动匹配 / 观战 ---------------- */
+
+async function handleLobby(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  const rows = await db
+    .prepare(
+      "SELECT * FROM rooms WHERE status = 'waiting' AND is_public = 1 AND created_at >= ? " +
+      "ORDER BY created_at DESC LIMIT 30"
+    )
+    .bind(Date.now() - 30 * 60000)
+    .all();
+  return json({
+    ok: true,
+    rooms: (rows.results || [])
+      .filter((r) => r.white_id !== user.id && r.black_id !== user.id)
+      .map((r) => publicRoom(r, user.id)),
+  });
+}
+
+async function handleMatchmaking(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  if (!userPermissions(user).online && user.role !== "developer") {
+    return fail(403, "你的联机权限已被关闭");
+  }
+  const body = (await readJson(request)) || {};
+  const timeMinutes = [0, 3, 5, 10, 15, 30].includes(body.timeMinutes) ? body.timeMinutes : 0;
+  const waiting = await db
+    .prepare(
+      "SELECT * FROM rooms WHERE status = 'waiting' AND is_public = 1 AND time_minutes = ? " +
+      "AND created_at >= ? ORDER BY created_at ASC LIMIT 10"
+    )
+    .bind(timeMinutes, Date.now() - 30 * 60000)
+    .all();
+  const target = (waiting.results || []).find(
+    (r) => r.white_id !== user.id && r.black_id !== user.id
+  );
+  if (target) {
+    if (!target.white_id) { target.white_id = user.id; target.white_name = user.nickname; }
+    else { target.black_id = user.id; target.black_name = user.nickname; }
+    target.status = "active";
+    target.last_move_at = Date.now();
+    await saveRoom(db, target);
+    return json({ ok: true, matched: true, room: publicRoom(target, user.id) });
+  }
+  const limitErr = await checkRoomCreation(db, user);
+  if (limitErr) return fail(429, limitErr);
+  const side = Math.random() < 0.5 ? "white" : "black";
+  const fields = { time_minutes: timeMinutes, created_by: user.id, is_public: 1 };
+  if (side === "white") { fields.white_id = user.id; fields.white_name = user.nickname; }
+  else { fields.black_id = user.id; fields.black_name = user.nickname; }
+  const row = await insertRoom(db, fields);
+  if (!row) return fail(500, "匹配失败，稍后再试");
+  return json({ ok: true, matched: false, room: publicRoom(row, user.id) });
+}
+
+async function handleSpectate(db, request, code) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  const row = await loadRoom(db, code);
+  if (!row) return fail(404, "房间不存在");
+  if (row.white_id === user.id || row.black_id === user.id) {
+    return json({ ok: true, room: publicRoom(row, user.id) });
+  }
+  if (!row.is_public) return fail(403, "这是私人房间，不能观战");
+  const view = publicRoom(row, -1);
+  view.spectator = true;
+  return json({ ok: true, room: view });
+}
+
+/* ---------------- 房间聊天（带审查） ---------------- */
+
+const CHAT_BANNED_WORDS = [
+  "傻逼", "煞笔", "sb", "nmsl", "cnm", "操你", "草你", "妈的", "fuck", "shit", "bitch",
+  "加微信", "加qq", "加q", "刷单", "赌博", "博彩", "色情", "裸聊", "代练", "外挂出售",
+];
+
+function chatViolation(text) {
+  const lower = text.toLowerCase().replace(/\s+/g, "");
+  for (const word of CHAT_BANNED_WORDS) {
+    if (lower.includes(word)) return word;
+  }
+  if (/(1[3-9]\d{9})/.test(text)) return "手机号";
+  if (/(https?:\/\/|www\.)/i.test(text)) return "链接";
+  return null;
+}
+
+async function handleChatList(db, request, code) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  const row = await loadRoom(db, code);
+  if (!row) return fail(404, "房间不存在");
+  const participant = row.white_id === user.id || row.black_id === user.id;
+  if (!participant && !row.is_public) return fail(403, "私人房间聊天不可见");
+  const rows = await db
+    .prepare(
+      "SELECT id, nickname, role, member, text, created_at FROM messages " +
+      "WHERE room_code = ? AND deleted = 0 ORDER BY id DESC LIMIT 50"
+    )
+    .bind(code)
+    .all();
+  return json({ ok: true, messages: (rows.results || []).reverse() });
+}
+
+async function handleChatSend(db, request, code) {
+  const { user, row, error } = await roomForParticipant(db, request, code);
+  if (error) return error;
+  const body = (await readJson(request)) || {};
+  const text = String(body.text || "").trim().slice(0, 200);
+  if (!text) return fail(400, "消息不能为空");
+  const me = await db
+    .prepare("SELECT role, member, chat_muted FROM users WHERE id = ?").bind(user.id).first();
+  if (me.chat_muted && me.role !== "developer") return fail(403, "你已被禁言");
+  const violation = chatViolation(text);
+  if (violation) return fail(400, "消息未通过审查（包含违规内容）");
+  if (me.role !== "developer") {
+    const limit = me.member ? 200 : 50;
+    const countRow = await db
+      .prepare("SELECT COUNT(*) AS n FROM messages WHERE room_code = ? AND user_id = ?")
+      .bind(code, user.id).first();
+    if ((countRow.n || 0) >= limit) {
+      return fail(429, `本局聊天已达上限（${limit} 条）` + (me.member ? "" : "，会员上限 200 条"));
+    }
+    const last = await db
+      .prepare("SELECT created_at FROM messages WHERE room_code = ? AND user_id = ? ORDER BY id DESC LIMIT 1")
+      .bind(code, user.id).first();
+    if (last && Date.now() - last.created_at < 2000) {
+      return fail(429, "发得太快了，慢一点");
+    }
+  }
+  const inserted = await db
+    .prepare(
+      "INSERT INTO messages (room_code, user_id, nickname, role, member, text, created_at, deleted) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?, 0)"
+    )
+    .bind(code, user.id, user.nickname, me.role || "user", me.member ? 1 : 0, text, Date.now())
+    .run();
+  return json({ ok: true, id: inserted.meta.last_row_id });
+}
+
+async function handleAdminMessages(db, request) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const rows = await db
+    .prepare(
+      "SELECT id, room_code, user_id, nickname, text, created_at, deleted FROM messages " +
+      "ORDER BY id DESC LIMIT 50"
+    )
+    .all();
+  return json({ ok: true, messages: rows.results || [] });
+}
+
+async function handleAdminDeleteMessage(db, request, id) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  await db.prepare("UPDATE messages SET deleted = 1 WHERE id = ?").bind(Number(id)).run();
+  return json({ ok: true });
+}
+
+/* ---------------- 修改密码 ---------------- */
+
+async function handleChangePassword(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  const body = (await readJson(request)) || {};
+  const pwErr = validatePassword(body.newPassword);
+  if (pwErr) return fail(400, pwErr);
+  const row = await db
+    .prepare("SELECT salt, pass_hash, iterations FROM users WHERE id = ?").bind(user.id).first();
+  const hash = await hashPassword(String(body.oldPassword || ""), row.salt, row.iterations);
+  if (!safeEqual(hash, row.pass_hash)) return fail(401, "原密码不正确");
+  const salt = randomHex(16);
+  const newHash = await hashPassword(body.newPassword, salt, PBKDF2_ITERATIONS);
+  await db.prepare("UPDATE users SET salt = ?, pass_hash = ?, iterations = ? WHERE id = ?")
+    .bind(salt, newHash, PBKDF2_ITERATIONS, user.id).run();
+  await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id).run();
+  const token = await createSession(db, user.id);
+  return json({ ok: true, token });
+}
+
+
 export async function onRequest(context) {
   const { request, env } = context;
   if (request.method === "OPTIONS") {
@@ -858,7 +1166,12 @@ export async function onRequest(context) {
     if (path === "/api/rooms" && request.method === "POST") return await handleCreateRoom(env.DB, request);
     if (path === "/api/rooms/join" && request.method === "POST") return await handleJoinRoom(env.DB, request);
     if (path === "/api/rooms/mine" && request.method === "GET") return await handleMyRooms(env.DB, request);
-    const roomMatch = path.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(move|resign|draw|rematch))?$/);
+    if (path === "/api/rooms/lobby" && request.method === "GET") return await handleLobby(env.DB, request);
+    if (path === "/api/matchmaking" && request.method === "POST") return await handleMatchmaking(env.DB, request);
+    if (path === "/api/leaderboard" && request.method === "GET") return await handleLeaderboard(env.DB, request);
+    if (path === "/api/member/apply" && request.method === "POST") return await handleMemberApply(env.DB, request);
+    if (path === "/api/auth/change-password" && request.method === "POST") return await handleChangePassword(env.DB, request);
+    const roomMatch = path.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(move|resign|draw|rematch|spectate|chat))?$/);
     if (roomMatch) {
       const code = roomMatch[1];
       const action = roomMatch[2];
@@ -867,17 +1180,25 @@ export async function onRequest(context) {
       if (action === "resign" && request.method === "POST") return await handleRoomResign(env.DB, request, code);
       if (action === "draw" && request.method === "POST") return await handleRoomDraw(env.DB, request, code);
       if (action === "rematch" && request.method === "POST") return await handleRoomRematch(env.DB, request, code);
+      if (action === "spectate" && request.method === "GET") return await handleSpectate(env.DB, request, code);
+      if (action === "chat" && request.method === "GET") return await handleChatList(env.DB, request, code);
+      if (action === "chat" && request.method === "POST") return await handleChatSend(env.DB, request, code);
     }
     if (path === "/api/admin/overview" && request.method === "GET") return await handleAdminOverview(env.DB, request);
     if (path === "/api/admin/users" && request.method === "GET") return await handleAdminUsers(env.DB, request);
     if (path === "/api/admin/rooms" && request.method === "GET") return await handleAdminRooms(env.DB, request);
-    const adminUserMatch = path.match(/^\/api\/admin\/users\/(\d+)\/(role|reset-password|ban|permissions|force-logout|unlock)$/);
+    if (path === "/api/admin/messages" && request.method === "GET") return await handleAdminMessages(env.DB, request);
+    const adminDeleteMessage = path.match(/^\/api\/admin\/messages\/(\d+)$/);
+    if (adminDeleteMessage && request.method === "DELETE") return await handleAdminDeleteMessage(env.DB, request, adminDeleteMessage[1]);
+    const adminUserMatch = path.match(/^\/api\/admin\/users\/(\d+)\/(role|reset-password|ban|permissions|force-logout|unlock|member|mute)$/);
     if (adminUserMatch && request.method === "POST") {
       if (adminUserMatch[2] === "role") return await handleAdminSetRole(env.DB, request, adminUserMatch[1]);
       if (adminUserMatch[2] === "ban") return await handleAdminBan(env.DB, request, adminUserMatch[1]);
       if (adminUserMatch[2] === "permissions") return await handleAdminPermissions(env.DB, request, adminUserMatch[1]);
       if (adminUserMatch[2] === "force-logout") return await handleAdminForceLogout(env.DB, request, adminUserMatch[1]);
       if (adminUserMatch[2] === "unlock") return await handleAdminUnlock(env.DB, request, adminUserMatch[1]);
+      if (adminUserMatch[2] === "member") return await handleAdminMember(env.DB, request, adminUserMatch[1]);
+      if (adminUserMatch[2] === "mute") return await handleAdminMute(env.DB, request, adminUserMatch[1]);
       return await handleAdminResetPassword(env.DB, request, adminUserMatch[1]);
     }
     const adminDeleteUser = path.match(/^\/api\/admin\/users\/(\d+)$/);

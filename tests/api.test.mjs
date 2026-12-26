@@ -10,6 +10,8 @@ function fakeDb() {
   const data = new Map();
   const guard = new Map();
   const rooms = [];
+  const messages = [];
+  let nextMsgId = 1;
   let nextId = 1;
   let nextRoomId = 1;
 
@@ -46,6 +48,31 @@ function fakeDb() {
         if (sql.includes("FROM login_guard")) {
           return guard.get(args[0]) || null;
         }
+        if (sql.includes("SELECT salt, pass_hash, iterations FROM users")) {
+          return users.find((u) => u.id === args[0]) || null;
+        }
+        if (sql.includes("SELECT id, elo, online_games FROM users")) {
+          return users.find((u) => u.id === args[0]) || null;
+        }
+        if (sql.includes("SELECT elo, online_games, member")) {
+          return users.find((u) => u.id === args[0]) || null;
+        }
+        if (sql.includes("SELECT role, member, chat_muted")) {
+          return users.find((u) => u.id === args[0]) || null;
+        }
+        if (sql.includes("COUNT(*) AS n FROM users WHERE online_games > 0 AND banned = 0 AND elo >")) {
+          return { n: users.filter((u) => u.online_games > 0 && !u.banned && u.elo > args[0]).length };
+        }
+        if (sql.includes("COUNT(*) AS n FROM users WHERE online_games > 0")) {
+          return { n: users.filter((u) => u.online_games > 0 && !u.banned).length };
+        }
+        if (sql.includes("COUNT(*) AS n FROM messages")) {
+          return { n: messages.filter((m) => m.room_code === args[0] && m.user_id === args[1]).length };
+        }
+        if (sql.includes("SELECT created_at FROM messages")) {
+          const mine = messages.filter((m) => m.room_code === args[0] && m.user_id === args[1]);
+          return mine.length ? { created_at: mine[mine.length - 1].created_at } : null;
+        }
         if (sql.includes("COUNT(*) AS n FROM rooms")) {
           return { n: rooms.filter((r) => r.created_by === args[0] && r.created_at >= args[1]).length };
         }
@@ -75,7 +102,7 @@ function fakeDb() {
             throw new Error("UNIQUE constraint failed");
           }
           const id = nextId++;
-          users.push({ id, username, username_lower, nickname, salt, pass_hash, iterations, created_at });
+          users.push({ id, username, username_lower, nickname, salt, pass_hash, iterations, created_at, elo: 1200, online_games: 0, online_wins: 0, online_draws: 0, online_losses: 0, member: 0 });
           return { meta: { last_row_id: id } };
         }
         if (sql.startsWith("INSERT INTO sessions")) {
@@ -103,7 +130,7 @@ function fakeDb() {
           return { meta: {} };
         }
         if (sql.startsWith("INSERT INTO rooms")) {
-          const cols = ["code","white_id","black_id","white_name","black_name","fen","moves","turn","status","result","reason","draw_offer_by","time_minutes","white_ms","black_ms","last_move_at","rematch_code","created_at","updated_at","version","created_by"];
+          const cols = ["code","white_id","black_id","white_name","black_name","fen","moves","turn","status","result","reason","draw_offer_by","time_minutes","white_ms","black_ms","last_move_at","rematch_code","created_at","updated_at","version","created_by","is_public","elo_applied"];
           if (rooms.some((r) => r.code === args[0])) throw new Error("UNIQUE constraint failed");
           const row = { id: nextRoomId++ };
           cols.forEach((c, i) => { row[c] = args[i]; });
@@ -111,10 +138,35 @@ function fakeDb() {
           return { meta: { last_row_id: row.id } };
         }
         if (sql.startsWith("UPDATE rooms SET")) {
-          const cols = ["white_id","black_id","white_name","black_name","fen","moves","turn","status","result","reason","draw_offer_by","white_ms","black_ms","last_move_at","rematch_code","updated_at","version"];
+          const cols = ["white_id","black_id","white_name","black_name","fen","moves","turn","status","result","reason","draw_offer_by","white_ms","black_ms","last_move_at","rematch_code","updated_at","version","elo_applied"];
           const row = rooms.find((r) => r.id === args[args.length - 1]);
           cols.forEach((c, i) => { row[c] = args[i]; });
           return { meta: {} };
+        }
+        if (sql.startsWith("UPDATE users SET salt")) {
+          const u = users.find((x) => x.id === args[3]);
+          if (u) { u.salt = args[0]; u.pass_hash = args[1]; u.iterations = args[2]; }
+          return { meta: {} };
+        }
+        if (sql.startsWith("UPDATE users SET elo")) {
+          const u = users.find((x) => x.id === args[4]);
+          if (u) { u.elo = args[0]; u.online_games += 1; u.online_wins += args[1]; u.online_draws += args[2]; u.online_losses += args[3]; }
+          return { meta: {} };
+        }
+        if (sql.startsWith("UPDATE users SET member = 1")) {
+          const u = users.find((x) => x.id === args[1]);
+          if (u) { u.member = 1; u.member_application = "approved"; }
+          return { meta: {} };
+        }
+        if (sql.startsWith("UPDATE users SET member_application")) {
+          const u = users.find((x) => x.id === args[0]);
+          if (u) u.member_application = sql.includes("'pending'") ? "pending" : "rejected";
+          return { meta: {} };
+        }
+        if (sql.startsWith("INSERT INTO messages")) {
+          const row = { id: nextMsgId++, room_code: args[0], user_id: args[1], nickname: args[2], role: args[3], member: args[4], text: args[5], created_at: args[6], deleted: 0 };
+          messages.push(row);
+          return { meta: { last_row_id: row.id } };
         }
         if (sql.startsWith("UPDATE users SET banned")) {
           const u = users.find((x) => x.id === args[2]);
@@ -139,6 +191,15 @@ function fakeDb() {
         throw new Error("unexpected run(): " + sql);
       },
       async all() {
+        if (sql.includes("FROM users WHERE online_games > 0")) {
+          return { results: users.filter((u) => u.online_games > 0 && !u.banned).sort((a, b) => b.elo - a.elo) };
+        }
+        if (sql.includes("FROM rooms WHERE status = 'waiting'")) {
+          return { results: rooms.filter((r) => r.status === "waiting" && r.is_public === 1) };
+        }
+        if (sql.includes("FROM messages")) {
+          return { results: messages.filter((m) => !sql.includes("room_code") || (m.room_code === args[0] && !m.deleted)) };
+        }
         if (sql.includes("FROM rooms WHERE white_id")) {
           return { results: rooms.filter((r) => r.white_id === args[0] || r.black_id === args[0]) };
         }
@@ -348,5 +409,44 @@ test("daily room limit, permissions and ban", async () => {
   assert.equal(login.status, 403);
   await call(db, "POST", `/api/admin/users/${uid}/ban`, { banned: false }, admin.body.token);
   const relogin = await call(db, "POST", "/api/auth/login", { username: "player1", password: "secret123" });
+  assert.equal(relogin.status, 200);
+});
+
+test("matchmaking, elo, leaderboard, chat moderation, spectate", async () => {
+  const db = fakeDb();
+  const a = await call(db, "POST", "/api/auth/register", { username: "mm-a", password: "secret123" });
+  const b = await call(db, "POST", "/api/auth/register", { username: "mm-b", password: "secret123" });
+  const first = await call(db, "POST", "/api/matchmaking", { timeMinutes: 0 }, a.body.token);
+  assert.equal(first.body.matched, false);
+  const code = first.body.room.code;
+  const second = await call(db, "POST", "/api/matchmaking", { timeMinutes: 0 }, b.body.token);
+  assert.equal(second.body.matched, true);
+  assert.equal(second.body.room.code, code);
+  const white = first.body.room.yourSide === "white" ? a : b;
+  const black = white === a ? b : a;
+  // 聊天：正常可发，违规被审查拦截
+  const chat = await call(db, "POST", `/api/rooms/${code}/chat`, { text: "好棋！" }, white.body.token);
+  assert.equal(chat.status, 200);
+  const bad = await call(db, "POST", `/api/rooms/${code}/chat`, { text: "加微信详聊" }, white.body.token);
+  assert.equal(bad.status, 400);
+  // 下满 4 步后黑认输，ELO 结算
+  await call(db, "POST", `/api/rooms/${code}/move`, { move: "e2e4", ply: 0 }, white.body.token);
+  await call(db, "POST", `/api/rooms/${code}/move`, { move: "e7e5", ply: 1 }, black.body.token);
+  await call(db, "POST", `/api/rooms/${code}/move`, { move: "g1f3", ply: 2 }, white.body.token);
+  await call(db, "POST", `/api/rooms/${code}/move`, { move: "b8c6", ply: 3 }, black.body.token);
+  await call(db, "POST", `/api/rooms/${code}/resign`, {}, black.body.token);
+  const board = await call(db, "GET", "/api/leaderboard", undefined, white.body.token);
+  assert.equal(board.body.leaders.length, 2);
+  assert.ok(board.body.leaders[0].elo > 1200);
+  assert.equal(board.body.me.rank, 1);
+  // 观战公开房间
+  const c = await call(db, "POST", "/api/auth/register", { username: "mm-c", password: "secret123" });
+  const spec = await call(db, "GET", `/api/rooms/${code}/spectate`, undefined, c.body.token);
+  assert.equal(spec.body.room.spectator, true);
+  // 改密码
+  const changed = await call(db, "POST", "/api/auth/change-password",
+    { oldPassword: "secret123", newPassword: "newsecret456" }, c.body.token);
+  assert.equal(changed.status, 200);
+  const relogin = await call(db, "POST", "/api/auth/login", { username: "mm-c", password: "newsecret456" });
   assert.equal(relogin.status, 200);
 });

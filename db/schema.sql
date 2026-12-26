@@ -15,6 +15,15 @@ CREATE TABLE IF NOT EXISTS users (
   ban_reason TEXT,
   permissions TEXT,
   room_daily_limit INTEGER,
+  elo INTEGER NOT NULL DEFAULT 1200,
+  online_games INTEGER NOT NULL DEFAULT 0,
+  online_wins INTEGER NOT NULL DEFAULT 0,
+  online_draws INTEGER NOT NULL DEFAULT 0,
+  online_losses INTEGER NOT NULL DEFAULT 0,
+  member INTEGER NOT NULL DEFAULT 0,
+  member_since INTEGER,
+  member_application TEXT,
+  chat_muted INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 
@@ -60,5 +69,19 @@ CREATE TABLE IF NOT EXISTS rooms (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   version INTEGER NOT NULL DEFAULT 1,
-  created_by INTEGER REFERENCES users(id)
+  created_by INTEGER REFERENCES users(id),
+  is_public INTEGER NOT NULL DEFAULT 1,
+  elo_applied INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  room_code TEXT NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  nickname TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'user',
+  member INTEGER NOT NULL DEFAULT 0,
+  text TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0
 );

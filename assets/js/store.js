@@ -425,7 +425,7 @@
   }
 
   /** 云端登录后在本机建一个镜像账号记录（无本地密码，pass 标记为 cloud） */
-  function ensureCloudUser(username, nickname, createdAt, role) {
+  function ensureCloudUser(username, nickname, createdAt, role, member) {
     var u = userByName(username);
     if (!u) {
       u = {
@@ -437,12 +437,14 @@
         avatarIndex: state.users.length % AVATAR_CODEPOINTS.length,
         createdAt: createdAt || Date.now(),
         stats: { games: 0, wins: 0, losses: 0, draws: 0 },
-        role: role || "user"
+        role: role || "user",
+        member: Boolean(member)
       };
       state.users.push(u);
     } else {
       if (nickname) { u.nickname = nickname; }
       if (role) { u.role = role; }
+      u.member = Boolean(member);
     }
     state.currentUser = u.username;
     persist();

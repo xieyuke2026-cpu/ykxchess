@@ -43,7 +43,7 @@
       timeMinutes: Store.settings.timeMinutes
     },
     aitest: { fen: INITIAL_FEN, depth: 4, timeMs: 1000, busy: false, stopSelfPlay: false },
-    online: { side: "white", timeMinutes: 0, pollTimer: null },
+    online: { side: "white", timeMinutes: 0, pollTimer: null, chatTimer: null, isPublic: true },
     audioCtx: null
   };
 
@@ -777,6 +777,11 @@
   }
 
   function renderGame() {
+    if (!S.game || S.game.mode !== "online") {
+      var cp = el("chatPanel");
+      if (cp) { cp.hidden = true; }
+      stopChatPoll();
+    }
     if (!S.game) { go("setup"); return; }
     renderGameHead();
     renderStatusBar();
@@ -1066,6 +1071,10 @@
       UI.toast("正在回看历史局面，点「回到实况」继续对局");
       return;
     }
+    if (g.mode === "online" && g.spectator) {
+      UI.toast("观战模式，不能走子");
+      return;
+    }
     if (g.mode === "online" && g.roomStatus !== "active") {
       UI.toast("等待对手加入，邀请码 " + g.roomCode);
       return;
@@ -1194,6 +1203,8 @@
         '<button class="btn primary setup-start" id="onlineLoginBtn">' + icon("log-in") +
         "<span>去登录 / 注册</span></button>";
       roomsPanel.innerHTML = "";
+      el("lobbyPanel").innerHTML = "";
+      el("leaderboardPanel").innerHTML = "";
       el("onlineLoginBtn").addEventListener("click", function () { go("account"); });
       hydrate();
       return;
@@ -1207,7 +1218,13 @@
       ], S.online.side) + "</div>" +
       '<div><div class="field-label">时限</div>' + UI.chipRow("onlineTime", Store.TIME_OPTIONS, S.online.timeMinutes) + "</div>" +
       "</div>" +
-      '<button class="btn primary setup-start" id="createRoomBtn">' + icon("zap") +
+      '<div><div class="field-label">房间类型</div>' + UI.chipRow("onlinePublic", [
+        { id: "public", label: "公开（大厅可见）" }, { id: "private", label: "私人（邀请码）" }
+      ], S.online.isPublic ? "public" : "private") + "</div>" +
+      "</div>" +
+      '<button class="btn primary setup-start" id="matchBtn">' + icon("zap") +
+      "<span>快速匹配</span></button>" +
+      '<button class="btn setup-start" id="createRoomBtn" style="margin-top:8px">' + icon("users") +
       "<span>创建房间</span></button>" +
       '<div class="field" style="margin-top:18px"><div class="field-label">加入房间</div>' +
       '<div style="display:flex;gap:8px"><input class="input" id="joinCode" placeholder="输入 6 位邀请码" ' +
@@ -1219,11 +1236,21 @@
         var value = chip.getAttribute("data-value");
         if (name === "onlineSide") { S.online.side = value; }
         if (name === "onlineTime") { S.online.timeMinutes = Number(value); }
+        if (name === "onlinePublic") { S.online.isPublic = value === "public"; }
         renderOnline();
       });
     });
+    el("matchBtn").addEventListener("click", function () {
+      onlineApi("/api/matchmaking", "POST", { timeMinutes: S.online.timeMinutes })
+        .then(function (data) {
+          if (!data.ok) { UI.toast(data.error || "匹配失败"); return; }
+          UI.toast(data.matched ? "匹配成功，开局！" : "已进入匹配队列，等待对手加入");
+          enterRoom(data.room);
+        })
+        .catch(function () { UI.toast("连不上服务器"); });
+    });
     el("createRoomBtn").addEventListener("click", function () {
-      onlineApi("/api/rooms", "POST", { side: S.online.side, timeMinutes: S.online.timeMinutes })
+      onlineApi("/api/rooms", "POST", { side: S.online.side, timeMinutes: S.online.timeMinutes, isPublic: S.online.isPublic })
         .then(function (data) {
           if (!data.ok) { UI.toast(data.error || "创建失败"); return; }
           enterRoom(data.room);
@@ -1240,6 +1267,7 @@
         })
         .catch(function () { UI.toast("连不上服务器"); });
     });
+    renderLobbyAndLeaderboard();
     roomsPanel.innerHTML = UI.panelTitle("我的房间", "list-ordered") + '<p class="dim">加载中…</p>';
     onlineApi("/api/rooms/mine", "GET").then(function (data) {
       if (!data.ok || !data.rooms.length) {
@@ -1320,7 +1348,8 @@
         ? (room.black ? room.black.username : null)
         : (room.white ? room.white.username : null),
       drawOfferBy: room.drawOfferBy,
-      rematchCode: room.rematchCode
+      rematchCode: room.rematchCode,
+      spectator: Boolean(room.spectator)
     };
     S.game = g;
     room.moves.forEach(function (coord) {
@@ -1341,6 +1370,7 @@
     }
     go("game");
     startClock();
+    renderChat();
     scheduleOnlinePoll(400);
   }
 
@@ -1357,7 +1387,7 @@
     if (!g || g.mode !== "online" || S.route !== "game") { return; }
     if (g.roomStatus === "finished") { return; }
     var myTurn = g.roomStatus === "active" && currentState(g).turn === g.playerSide;
-    if (myTurn && !g.drawOfferBy) { return; }
+    if (!g.spectator && myTurn && !g.drawOfferBy) { return; }
     S.online.pollTimer = setTimeout(pollRoom, delay || 2000);
   }
 
@@ -1366,7 +1396,7 @@
     if (!g || g.mode !== "online") { return; }
     var gameId = g.id;
     var startedWaiting = Date.now();
-    onlineApi("/api/rooms/" + g.roomCode, "GET").then(function (data) {
+    onlineApi("/api/rooms/" + g.roomCode + (g.spectator ? "/spectate" : ""), "GET").then(function (data) {
       if (!S.game || S.game.id !== gameId) { return; }
       if (!data.ok) { scheduleOnlinePoll(4000); return; }
       var room = data.room;
@@ -1446,6 +1476,177 @@
         UI.toast("网络中断，走子可能未同步");
         scheduleOnlinePoll(2000);
       });
+  }
+
+
+
+  function badgeHtml(role, member) {
+    var out = "";
+    if (role === "developer") { out += ' <span class="badge purple">开发者</span>'; }
+    if (member) { out += ' <span class="badge gold">会员</span>'; }
+    return out;
+  }
+
+  function renderLobbyAndLeaderboard() {
+    var lobby = el("lobbyPanel");
+    var board = el("leaderboardPanel");
+    if (!window.Cloud || !Cloud.loggedIn) {
+      lobby.innerHTML = "";
+      board.innerHTML = "";
+      return;
+    }
+    lobby.innerHTML = UI.panelTitle("公开大厅", "users") + '<p class="dim">加载中…</p>';
+    onlineApi("/api/rooms/lobby", "GET").then(function (data) {
+      if (!data.ok || !data.rooms.length) {
+        lobby.innerHTML = UI.panelTitle("公开大厅", "users") +
+          '<p class="dim">现在没有等待中的公开房间。点「快速匹配」或创建一个公开房间，等人来加入。</p>';
+        hydrate();
+        return;
+      }
+      lobby.innerHTML = UI.panelTitle("公开大厅", "users") + data.rooms.map(function (r) {
+        var host = r.white || r.black;
+        var hostSide = r.white ? "执白" : "执黑";
+        return '<div class="kv"><span class="k">' + esc(host ? host.username : "?") +
+          " · " + hostSide + " · " + (r.timeMinutes ? r.timeMinutes + " 分钟" : "不限时") +
+          '</span><span class="v"><button class="btn primary" data-join-lobby="' + esc(r.code) +
+          '">加入对局</button> <button class="btn ghost" data-spectate="' + esc(r.code) +
+          '">观战</button></span></div>';
+      }).join("");
+      UI.qsa("[data-join-lobby]", lobby).forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          onlineApi("/api/rooms/join", "POST", { code: btn.getAttribute("data-join-lobby") })
+            .then(function (data) {
+              if (data.ok) { enterRoom(data.room); }
+              else { UI.toast(data.error || "加入失败"); renderOnline(); }
+            });
+        });
+      });
+      UI.qsa("[data-spectate]", lobby).forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          spectateRoom(btn.getAttribute("data-spectate"));
+        });
+      });
+      hydrate();
+    }).catch(function () {
+      lobby.innerHTML = UI.panelTitle("公开大厅", "users") + '<p class="dim">加载失败。</p>';
+      hydrate();
+    });
+    board.innerHTML = UI.panelTitle("联机排行榜", "trophy") + '<p class="dim">加载中…</p>';
+    onlineApi("/api/leaderboard", "GET").then(function (data) {
+      if (!data.ok) { board.innerHTML = ""; return; }
+      var html = UI.panelTitle("联机排行榜", "trophy");
+      if (data.me) {
+        html += '<p class="dim">我的联机 ELO ' + data.me.elo +
+          (data.me.rank ? " · 全服第 " + data.me.rank + " 名 / 共 " + data.me.totalRanked + " 人" : " · 还没下过联机局") +
+          (data.me.member ? " · 会员" : "") + "</p>";
+      }
+      if (!data.leaders.length) {
+        html += '<p class="dim">还没有人上榜，下完一局联机（至少 4 步）就有了。</p>';
+      } else {
+        html += data.leaders.map(function (r) {
+          return '<div class="lb-row"><span class="lb-rank">' + r.rank + '</span>' +
+            '<span class="lb-name">' + esc(r.nickname) + badgeHtml(r.role, r.member) + "</span>" +
+            "<span><strong>" + r.elo + "</strong></span>" +
+            '<span class="dim">' + r.wins + "胜 " + r.draws + "和 " + r.losses + "负</span></div>";
+        }).join("");
+      }
+      board.innerHTML = html;
+      hydrate();
+    }).catch(function () { board.innerHTML = ""; });
+  }
+
+  function spectateRoom(code) {
+    onlineApi("/api/rooms/" + code + "/spectate", "GET").then(function (data) {
+      if (data.ok) { enterRoom(data.room); }
+      else { UI.toast(data.error || "观战失败"); }
+    }).catch(function () { UI.toast("连不上服务器"); });
+  }
+
+  /* 房间聊天 */
+  function renderChat() {
+    var panel = el("chatPanel");
+    var g = S.game;
+    if (!g || g.mode !== "online") {
+      panel.hidden = true;
+      stopChatPoll();
+      return;
+    }
+    panel.hidden = false;
+    if (!panel.dataset.built || panel.dataset.room !== g.roomCode) {
+      panel.dataset.built = "1";
+      panel.dataset.room = g.roomCode;
+      var quick = ["好棋！", "厉害", "再来一局？", "稍等一下", "承让"];
+      panel.innerHTML =
+        UI.panelTitle("房间聊天", "message-circle") +
+        '<div class="chat-list" id="chatList"><p class="dim">加载中…</p></div>' +
+        (g.spectator
+          ? '<p class="dim">观战模式只能看聊天，不能发言。</p>'
+          : '<div class="chat-quick">' + quick.map(function (q) {
+              return '<button class="btn ghost" data-quick="' + esc(q) + '">' + esc(q) + "</button>";
+            }).join("") + "</div>" +
+            '<div class="chat-send"><input class="input" id="chatInput" maxlength="200" placeholder="说点什么（有审查，文明发言）" />' +
+            '<button class="btn primary" id="chatSendBtn">发送</button></div>');
+      hydrate();
+      if (!g.spectator) {
+        var send = function (text) {
+          var value = (text || el("chatInput").value).trim();
+          if (!value) { return; }
+          onlineApi("/api/rooms/" + g.roomCode + "/chat", "POST", { text: value })
+            .then(function (data) {
+              if (data.ok) {
+                el("chatInput").value = "";
+                loadChat();
+              } else {
+                UI.toast(data.error || "发送失败");
+              }
+            })
+            .catch(function () { UI.toast("连不上服务器"); });
+        };
+        el("chatSendBtn").addEventListener("click", function () { send(); });
+        el("chatInput").addEventListener("keydown", function (e) {
+          if (e.key === "Enter") { send(); }
+        });
+        UI.qsa("[data-quick]", panel).forEach(function (btn) {
+          btn.addEventListener("click", function () { send(btn.getAttribute("data-quick")); });
+        });
+      }
+    }
+    loadChat();
+    startChatPoll();
+  }
+
+  function loadChat() {
+    var g = S.game;
+    var list = el("chatList");
+    if (!g || g.mode !== "online" || !list) { return; }
+    onlineApi("/api/rooms/" + g.roomCode + "/chat", "GET").then(function (data) {
+      if (!data.ok || !el("chatList")) { return; }
+      var atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 30;
+      list.innerHTML = data.messages.length
+        ? data.messages.map(function (m) {
+            var t = new Date(m.created_at);
+            var hh = ("0" + t.getHours()).slice(-2) + ":" + ("0" + t.getMinutes()).slice(-2);
+            return '<div class="chat-msg"><span class="who">' + esc(m.nickname) +
+              badgeHtml(m.role, m.member) + "</span>" + esc(m.text) +
+              '<span class="when">' + hh + "</span></div>";
+          }).join("")
+        : '<p class="dim">还没有消息，打个招呼吧。</p>';
+      if (atBottom) { list.scrollTop = list.scrollHeight; }
+    }).catch(function () { /* 静默重试 */ });
+  }
+
+  function startChatPoll() {
+    stopChatPoll();
+    S.online.chatTimer = setInterval(function () {
+      if (S.route === "game" && S.game && S.game.mode === "online") { loadChat(); }
+    }, 5000);
+  }
+
+  function stopChatPoll() {
+    if (S.online.chatTimer) {
+      clearInterval(S.online.chatTimer);
+      S.online.chatTimer = null;
+    }
   }
 
 
@@ -1882,7 +2083,7 @@
         '<div class="panel"><div class="row">' +
         '<span class="avatar" style="width:44px;height:44px"><img src="' + esc(Store.avatarSrc(user.avatarIndex)) + '" alt="" /></span>' +
         "<div><h3>" + esc(user.nickname) +
-        (user.role === "developer" ? ' <span class="badge purple">开发者</span>' : "") +
+        badgeHtml(user.role, user.member) +
         '</h3><p class="dim">@' + esc(user.username) +
         " · 注册于 " + esc(UI.fmtTime(user.createdAt)) + "</p></div></div>" +
         '<div class="stat-row">' +
@@ -1896,7 +2097,15 @@
         (window.Cloud && Cloud.loggedIn
           ? '<button class="btn" id="acctSync">' + icon("refresh-cw") + "<span>立即同步</span></button>"
           : "") +
-        '<button class="btn" id="acctLogout">' + icon("log-out") + "<span>退出登录</span></button></div></div>";
+        '<button class="btn" id="acctLogout">' + icon("log-out") + "<span>退出登录</span></button></div>" +
+        (window.Cloud && Cloud.loggedIn
+          ? '<div id="memberBox" style="margin-top:14px"><p class="dim">会员状态加载中…</p></div>' +
+            '<div style="margin-top:14px"><div class="field-label">修改密码</div>' +
+            '<div class="field"><input class="input" id="oldPass" type="password" placeholder="原密码" autocomplete="current-password" /></div>' +
+            '<div class="field"><input class="input" id="newPass" type="password" placeholder="新密码（至少 6 位）" autocomplete="new-password" /></div>' +
+            '<button class="btn" id="changePassBtn">修改密码</button></div>'
+          : "") +
+        "</div>";
       hydrate();
       el("acctPlay").addEventListener("click", function () { go("game"); });
       if (el("acctSync")) {
@@ -1906,6 +2115,48 @@
             if (el("cloudStatus")) { el("cloudStatus").textContent = cloudStatusText(); }
           });
         });
+      }
+      if (el("changePassBtn")) {
+        el("changePassBtn").addEventListener("click", function () {
+          onlineApi("/api/auth/change-password", "POST", {
+            oldPassword: el("oldPass").value,
+            newPassword: el("newPass").value
+          }).then(function (data) {
+            if (data.ok) {
+              Cloud.setToken(data.token);
+              el("oldPass").value = "";
+              el("newPass").value = "";
+              UI.toast("密码已修改，其他设备已下线");
+            } else {
+              UI.toast(data.error || "修改失败");
+            }
+          }).catch(function () { UI.toast("连不上服务器"); });
+        });
+        onlineApi("/api/leaderboard", "GET").then(function (data) {
+          var box = el("memberBox");
+          if (!box || !data.ok || !data.me) { return; }
+          var me = data.me;
+          var html = '<div class="field-label">联机与会员</div><p class="dim">联机 ELO ' + me.elo +
+            (me.rank ? " · 全服第 " + me.rank + " 名 / 共 " + me.totalRanked + " 人" : " · 未上榜") +
+            " · 已下 " + me.games + " 局</p>";
+          if (me.member) {
+            html += '<p><span class="badge gold">会员</span> <span class="dim">每日建房上限 50、聊天上限 200 条/局</span></p>';
+          } else if (me.application === "pending") {
+            html += '<p class="dim">会员申请已提交，等待开发者审批。</p>';
+          } else {
+            html += '<button class="btn" id="applyMemberBtn">申请会员</button>' +
+              '<p class="dim" style="margin-top:6px">条件：联机满 5 局且 ELO 排名全服前 5%，开发者审批后开通。会员每日建房 50 个、聊天 200 条/局。</p>';
+          }
+          box.innerHTML = html;
+          if (el("applyMemberBtn")) {
+            el("applyMemberBtn").addEventListener("click", function () {
+              onlineApi("/api/member/apply", "POST", {}).then(function (res) {
+                UI.toast(res.ok ? "申请已提交，等待开发者审批" : (res.error || "申请失败"));
+                if (res.ok) { renderAccount(); }
+              }).catch(function () { UI.toast("连不上服务器"); });
+            });
+          }
+        }).catch(function () { /* ignore */ });
       }
       el("acctLogout").addEventListener("click", function () {
         var finish = function () {

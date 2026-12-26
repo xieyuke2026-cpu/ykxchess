@@ -128,7 +128,7 @@
     state.version = data.version || 0;
     state.error = null;
     withRemote(function () {
-      Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role);
+      Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role, data.user.member);
     });
     if (data.data) {
       applyRemote(data.data);
@@ -201,7 +201,7 @@
         state.username = data.user.username;
         state.version = data.version || 0;
         withRemote(function () {
-          Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role);
+          Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role, data.user.member);
         });
         if (data.data) {
           applyRemote(data.data);
@@ -277,7 +277,7 @@
         state.username = data.user.username;
         state.version = data.version || 0;
         withRemote(function () {
-          Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role);
+          Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role, data.user.member);
         });
         if (data.data) { applyRemote(data.data); }
         state.lastSyncAt = Date.now();
@@ -316,6 +316,11 @@
     restore: restore,
     pushNow: function () { return push(true); },
     pullNow: pull,
+    setToken: function (next) {
+      token = next;
+      try { localStorage.setItem(TOKEN_KEY, token); } catch (e) { /* ignore */ }
+      emit();
+    },
     api: function (path, method, body) {
       return request(path, { method: method || "GET", body: body });
     },
