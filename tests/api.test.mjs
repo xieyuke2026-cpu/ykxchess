@@ -11,6 +11,8 @@ function fakeDb() {
   const guard = new Map();
   const rooms = [];
   const messages = [];
+  const notifications = [];
+  let nextNotifId = 1;
   let nextMsgId = 1;
   let nextId = 1;
   let nextRoomId = 1;
@@ -163,10 +165,23 @@ function fakeDb() {
           if (u) u.member_application = sql.includes("'pending'") ? "pending" : "rejected";
           return { meta: {} };
         }
+        if (sql.startsWith("INSERT INTO notifications")) {
+          notifications.push({ id: nextNotifId++, user_id: args[0], type: args[1], title: args[2], body: args[3], is_read: 0, created_at: args[4] });
+          return { meta: {} };
+        }
+        if (sql.startsWith("UPDATE notifications SET is_read")) {
+          notifications.forEach((n) => { if (n.user_id === args[0]) n.is_read = 1; });
+          return { meta: {} };
+        }
         if (sql.startsWith("INSERT INTO messages")) {
           const row = { id: nextMsgId++, room_code: args[0], user_id: args[1], nickname: args[2], role: args[3], member: args[4], text: args[5], created_at: args[6], deleted: 0 };
           messages.push(row);
           return { meta: { last_row_id: row.id } };
+        }
+        if (sql.startsWith("UPDATE users SET chat_muted")) {
+          const u = users.find((x) => x.id === args[1]);
+          if (u) u.chat_muted = args[0];
+          return { meta: {} };
         }
         if (sql.startsWith("UPDATE users SET banned")) {
           const u = users.find((x) => x.id === args[2]);
@@ -215,6 +230,9 @@ function fakeDb() {
         }
         if (sql.includes("FROM rooms WHERE status = 'waiting'")) {
           return { results: rooms.filter((r) => r.status === "waiting" && r.is_public === 1) };
+        }
+        if (sql.includes("FROM notifications")) {
+          return { results: notifications.filter((n) => n.user_id === args[0]).slice().reverse() };
         }
         if (sql.includes("FROM messages")) {
           return { results: messages.filter((m) => !sql.includes("room_code") || (m.room_code === args[0] && !m.deleted)) };
@@ -484,4 +502,21 @@ test("cancel waiting room", async () => {
   assert.equal(cancelled.status, 200);
   const gone = await call(db, "GET", `/api/rooms/${code}`, undefined, a.body.token);
   assert.equal(gone.status, 404);
+});
+
+test("notifications: mute creates unread notification, read clears", async () => {
+  const db = fakeDb();
+  const dev = await call(db, "POST", "/api/auth/register", { username: "dev1", password: "secret1" });
+  db._users[0].role = "developer";
+  const user = await call(db, "POST", "/api/auth/register", { username: "user1", password: "secret1" });
+  const mute = await call(db, "POST", `/api/admin/users/${db._users[1].id}/mute`, { muted: true }, dev.body.token);
+  assert.equal(mute.status, 200);
+  const list = await call(db, "GET", "/api/notifications", undefined, user.body.token);
+  assert.equal(list.status, 200);
+  assert.equal(list.body.unread, 1);
+  assert.equal(list.body.notifications[0].title, "你已被禁言");
+  const read = await call(db, "POST", "/api/notifications/read", {}, user.body.token);
+  assert.equal(read.status, 200);
+  const after = await call(db, "GET", "/api/notifications", undefined, user.body.token);
+  assert.equal(after.body.unread, 0);
 });

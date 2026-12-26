@@ -2302,6 +2302,74 @@
 
   /* ================= 初始化 ================= */
 
+  /* ---------------- 通知中心 ---------------- */
+  var notifState = { list: [], unread: 0, seenIds: {} };
+
+  function refreshNotifications(announce) {
+    if (!window.Cloud || !Cloud.token) { return Promise.resolve(); }
+    return Cloud.api("/api/notifications").then(function (data) {
+      if (!data || !data.ok) { return; }
+      var fresh = data.notifications.filter(function (n) {
+        return !n.read && !notifState.seenIds[n.id];
+      });
+      data.notifications.forEach(function (n) { notifState.seenIds[n.id] = true; });
+      notifState.list = data.notifications;
+      notifState.unread = data.unread;
+      var dot = el("notifDot");
+      if (dot) { dot.hidden = data.unread === 0; }
+      if (announce && fresh.length) {
+        UI.toast(fresh[0].title + (fresh[0].body ? "：" + fresh[0].body : ""));
+      }
+    }).catch(function () { /* 静默 */ });
+  }
+
+  function toggleNotifPanel() {
+    var old = document.querySelector(".notif-panel");
+    if (old) { old.remove(); return; }
+    var panel = document.createElement("div");
+    panel.className = "notif-panel";
+    var items = notifState.list.map(function (n) {
+      var time = new Date(n.createdAt).toLocaleString("zh-CN", { hour12: false });
+      return '<div class="notif-item' + (n.read ? "" : " unread") + '">' +
+        '<div class="t">' + esc(n.title) + "</div>" +
+        (n.body ? '<div class="b">' + esc(n.body) + "</div>" : "") +
+        '<div class="time">' + time + "</div></div>";
+    }).join("");
+    panel.innerHTML = "<h3>通知</h3>" +
+      (items || '<div class="notif-empty">暂无通知</div>');
+    document.body.appendChild(panel);
+    if (notifState.unread > 0 && window.Cloud && Cloud.token) {
+      Cloud.api("/api/notifications/read", "POST", {}).then(function () {
+        notifState.unread = 0;
+        notifState.list.forEach(function (n) { n.read = true; });
+        var dot = el("notifDot");
+        if (dot) { dot.hidden = true; }
+      }).catch(function () { /* ignore */ });
+    }
+    setTimeout(function () {
+      document.addEventListener("click", function close(e) {
+        if (!panel.contains(e.target) && e.target.id !== "notifBtn" &&
+            !el("notifBtn").contains(e.target)) {
+          panel.remove();
+          document.removeEventListener("click", close);
+        }
+      });
+    }, 0);
+  }
+
+  function initNotifications() {
+    var btn = el("notifBtn");
+    if (btn) {
+      btn.addEventListener("click", function () {
+        refreshNotifications(false).then(toggleNotifPanel);
+      });
+    }
+    refreshNotifications(true);
+    setInterval(function () {
+      if (!document.hidden) { refreshNotifications(true); }
+    }, 60000);
+  }
+
   function init() {
     Store.applyTheme();
     if (window.Cloud) {
@@ -2335,6 +2403,7 @@
     el("menuClose").addEventListener("click", function () { openMenu(false); });
     el("menuOverlay").addEventListener("click", function () { openMenu(false); });
     el("settingsBtn").addEventListener("click", function () { go("settings"); });
+    initNotifications();
     el("modalClose").addEventListener("click", function () { UI.closeModal(); });
     el("modalMask").addEventListener("click", function () { UI.closeModal(); });
     document.addEventListener("click", function (e) {

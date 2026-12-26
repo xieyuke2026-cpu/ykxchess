@@ -784,6 +784,9 @@ async function handleAdminBan(db, request, id) {
     .run();
   if (banned) {
     await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(Number(id)).run();
+    await notify(db, id, "ban", "账号已被封禁", reason || "如有疑问请联系开发者");
+  } else {
+    await notify(db, id, "unban", "账号已解封", "欢迎回来");
   }
   return json({ ok: true });
 }
@@ -815,6 +818,7 @@ async function handleAdminForceLogout(db, request, id) {
   const { error } = await adminUser(db, request);
   if (error) return error;
   await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(Number(id)).run();
+  await notify(db, id, "force-logout", "你已被强制下线", "重新登录即可继续使用");
   return json({ ok: true });
 }
 
@@ -957,10 +961,13 @@ async function handleAdminMember(db, request, id) {
   if (action === "approve" || action === "add") {
     await db.prepare("UPDATE users SET member = 1, member_since = ?, member_application = 'approved' WHERE id = ?")
       .bind(Date.now(), Number(id)).run();
+    await notify(db, id, "member", "会员已开通", "每日建房上限 50、聊天上限 200 条/局");
   } else if (action === "reject") {
     await db.prepare("UPDATE users SET member_application = 'rejected' WHERE id = ?").bind(Number(id)).run();
+    await notify(db, id, "member", "会员申请未通过", "继续提升 ELO 后可再次申请");
   } else if (action === "remove") {
     await db.prepare("UPDATE users SET member = 0, member_application = NULL WHERE id = ?").bind(Number(id)).run();
+    await notify(db, id, "member", "会员已被取消", "");
   } else {
     return fail(400, "未知操作");
   }
@@ -973,6 +980,9 @@ async function handleAdminMute(db, request, id) {
   const body = (await readJson(request)) || {};
   await db.prepare("UPDATE users SET chat_muted = ? WHERE id = ?")
     .bind(body.muted ? 1 : 0, Number(id)).run();
+  await notify(db, id, body.muted ? "mute" : "unmute",
+    body.muted ? "你已被禁言" : "禁言已解除",
+    body.muted ? "房间聊天暂时不能发言" : "可以正常聊天了");
   return json({ ok: true });
 }
 
@@ -1198,6 +1208,37 @@ async function expireWaitingRooms(db) {
   await db.prepare("DELETE FROM rooms WHERE status = 'waiting' AND created_at < ?").bind(cutoff).run();
 }
 
+/* ---------------- 通知中心 ---------------- */
+
+async function notify(db, userId, type, title, body) {
+  try {
+    await db.prepare(
+      "INSERT INTO notifications (user_id, type, title, body, created_at) VALUES (?, ?, ?, ?, ?)"
+    ).bind(Number(userId), type, title, body || "", Date.now()).run();
+  } catch (e) { /* 通知失败不影响主操作 */ }
+}
+
+async function handleNotifications(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  const rows = await db.prepare(
+    "SELECT id, type, title, body, is_read, created_at FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 50"
+  ).bind(user.id).all();
+  const list = (rows.results || []).map((r) => ({
+    id: r.id, type: r.type, title: r.title, body: r.body,
+    read: Boolean(r.is_read), createdAt: r.created_at,
+  }));
+  return json({ ok: true, notifications: list, unread: list.filter((n) => !n.read).length });
+}
+
+async function handleNotificationsRead(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  await db.prepare("UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0")
+    .bind(user.id).run();
+  return json({ ok: true });
+}
+
 export async function onRequest(context) {
   const { request, env } = context;
   if (request.method === "OPTIONS") {
@@ -1223,6 +1264,8 @@ export async function onRequest(context) {
     if (path === "/api/matchmaking" && request.method === "POST") return await handleMatchmaking(env.DB, request);
     if (path === "/api/leaderboard" && request.method === "GET") return await handleLeaderboard(env.DB, request);
     if (path === "/api/member/apply" && request.method === "POST") return await handleMemberApply(env.DB, request);
+    if (path === "/api/notifications" && request.method === "GET") return await handleNotifications(env.DB, request);
+    if (path === "/api/notifications/read" && request.method === "POST") return await handleNotificationsRead(env.DB, request);
     if (path === "/api/auth/change-password" && request.method === "POST") return await handleChangePassword(env.DB, request);
     const roomMatch = path.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(move|resign|draw|rematch|spectate|chat|cancel))?$/);
     if (roomMatch) {
