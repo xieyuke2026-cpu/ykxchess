@@ -1,6 +1,6 @@
 {
   "name": "ykx-chess",
-  "version": "1.6.5",
+  "version": "1.7.0",
   "description": "Browser chess app with a hand-written engine and optional Cloudflare backend: play vs AI, endgame training, game review, FEN/PGN, cloud accounts.",
   "license": "MIT",
   "author": "y=kx",

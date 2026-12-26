@@ -1964,6 +1964,11 @@
       return { id: i, cp: i, label: "" };
     });
     el("settingsBody").innerHTML =
+      '<div class="panel"><div class="sec"><h3>语言 / Language</h3>' +
+      '<div class="field">' + UI.chipRow("lang", [
+        { id: "zh", label: "中文" }, { id: "en", label: "English" }
+      ], (window.I18n && I18n.lang) || "zh") + "</div>" +
+      "</div></div>" +
       '<div class="panel"><div class="sec"><h3>外观</h3>' +
       UI.toggleRow("setDark", "深色模式", "深色界面，适合夜间", s.darkMode) +
       UI.toggleRow("setMotion", "动画", "界面过渡动画", s.animationsEnabled) +
@@ -2033,6 +2038,7 @@
       chip.addEventListener("click", function () {
         var name = chip.getAttribute("data-chip");
         var value = chip.getAttribute("data-value");
+        if (name === "lang") { if (window.I18n) { I18n.setLang(value); } return; }
         if (name === "theme") { Store.setSetting("theme", value); }
         if (name === "pieceSet") { Store.setSetting("pieceSet", value); }
         if (name === "avatar") { Store.setSetting("avatarIndex", Number(value), true); }
