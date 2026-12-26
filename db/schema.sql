@@ -11,6 +11,10 @@ CREATE TABLE IF NOT EXISTS users (
   pass_hash TEXT NOT NULL,
   iterations INTEGER NOT NULL,
   role TEXT NOT NULL DEFAULT 'user',
+  banned INTEGER NOT NULL DEFAULT 0,
+  ban_reason TEXT,
+  permissions TEXT,
+  room_daily_limit INTEGER,
   created_at INTEGER NOT NULL
 );
 
@@ -55,5 +59,6 @@ CREATE TABLE IF NOT EXISTS rooms (
   rematch_code TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  version INTEGER NOT NULL DEFAULT 1
+  version INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id)
 );

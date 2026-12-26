@@ -127,12 +127,13 @@ async function authUser(db, request) {
   if (!match) return null;
   const row = await db
     .prepare(
-      "SELECT u.id, u.username, u.nickname, u.role, u.created_at, s.expires_at " +
+      "SELECT u.id, u.username, u.nickname, u.role, u.created_at, u.banned, u.permissions, u.room_daily_limit, s.expires_at " +
         "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?"
     )
     .bind(await sha256Hex(match[1].trim()))
     .first();
   if (!row || row.expires_at < Date.now()) return null;
+  if (row.banned) return null;
   return row;
 }
 
@@ -215,7 +216,7 @@ async function handleLogin(db, request) {
   }
 
   const user = await db
-    .prepare("SELECT id, username, nickname, role, salt, pass_hash, iterations, created_at FROM users WHERE username_lower = ?")
+    .prepare("SELECT id, username, nickname, role, salt, pass_hash, iterations, created_at, banned, ban_reason FROM users WHERE username_lower = ?")
     .bind(lower)
     .first();
 
@@ -238,6 +239,9 @@ async function handleLogin(db, request) {
     return fail(401, user ? "密码错误" : "账号不存在，请先注册");
   }
 
+  if (user.banned) {
+    return fail(403, "该账号已被封禁" + (user.ban_reason ? "：" + user.ban_reason : ""));
+  }
   await db.prepare("DELETE FROM login_guard WHERE username_lower = ?").bind(lower).run();
   const token = await createSession(db, user.id);
   const saved = await loadData(db, user.id);
@@ -395,7 +399,7 @@ async function insertRoom(db, fields) {
     fen: INITIAL_FEN, moves: "[]", turn: "white", status: "waiting",
     result: null, reason: null, draw_offer_by: null,
     time_minutes: 0, white_ms: 0, black_ms: 0, last_move_at: now,
-    rematch_code: null, created_at: now, updated_at: now, version: 1,
+    rematch_code: null, created_at: now, updated_at: now, version: 1, created_by: null,
     ...fields,
   };
   if (row.time_minutes > 0) {
@@ -408,13 +412,13 @@ async function insertRoom(db, fields) {
         .prepare(
           "INSERT INTO rooms (code, white_id, black_id, white_name, black_name, fen, moves, turn, status, " +
             "result, reason, draw_offer_by, time_minutes, white_ms, black_ms, last_move_at, rematch_code, " +
-            "created_at, updated_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "created_at, updated_at, version, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(
           row.code, row.white_id, row.black_id, row.white_name, row.black_name, row.fen, row.moves,
           row.turn, row.status, row.result, row.reason, row.draw_offer_by, row.time_minutes,
           row.white_ms, row.black_ms, row.last_move_at, row.rematch_code, row.created_at,
-          row.updated_at, row.version
+          row.updated_at, row.version, row.created_by
         )
         .run();
       row.id = inserted.meta.last_row_id;
@@ -426,6 +430,40 @@ async function insertRoom(db, fields) {
   return null;
 }
 
+const DEFAULT_ROOM_DAILY_LIMIT = 20;
+
+function userPermissions(user) {
+  let parsed = {};
+  try { parsed = JSON.parse(user.permissions || "{}") || {}; } catch { parsed = {}; }
+  return {
+    online: parsed.online !== false,
+    createRoom: parsed.createRoom !== false,
+  };
+}
+
+/** 北京时间今日零点的 epoch 毫秒 */
+function startOfTodayBeijing(now) {
+  const offset = 8 * 3600000;
+  return Math.floor((now + offset) / 86400000) * 86400000 - offset;
+}
+
+async function checkRoomCreation(db, user) {
+  const perms = userPermissions(user);
+  if (!perms.online) return "你的联机权限已被关闭";
+  if (!perms.createRoom) return "你的创建房间权限已被关闭";
+  const limit = user.room_daily_limit == null ? DEFAULT_ROOM_DAILY_LIMIT : user.room_daily_limit;
+  if (limit < 0) return null;
+  if (limit === 0) return "你的每日建房上限为 0，无法创建房间";
+  const row = await db
+    .prepare("SELECT COUNT(*) AS n FROM rooms WHERE created_by = ? AND created_at >= ?")
+    .bind(user.id, startOfTodayBeijing(Date.now()))
+    .first();
+  if (row && row.n >= limit) {
+    return "今日创建房间已达上限（" + limit + " 个），明天再来";
+  }
+  return null;
+}
+
 async function handleCreateRoom(db, request) {
   const user = await authUser(db, request);
   if (!user) return fail(401, "登录已过期，请重新登录");
@@ -433,7 +471,9 @@ async function handleCreateRoom(db, request) {
   let side = ["white", "black", "random"].includes(body.side) ? body.side : "white";
   if (side === "random") side = Math.random() < 0.5 ? "white" : "black";
   const timeMinutes = [0, 3, 5, 10, 15, 30].includes(body.timeMinutes) ? body.timeMinutes : 0;
-  const fields = { time_minutes: timeMinutes };
+  const limitErr = await checkRoomCreation(db, user);
+  if (limitErr) return fail(429, limitErr);
+  const fields = { time_minutes: timeMinutes, created_by: user.id };
   if (side === "white") { fields.white_id = user.id; fields.white_name = user.nickname; }
   else { fields.black_id = user.id; fields.black_name = user.nickname; }
   const row = await insertRoom(db, fields);
@@ -444,6 +484,7 @@ async function handleCreateRoom(db, request) {
 async function handleJoinRoom(db, request) {
   const user = await authUser(db, request);
   if (!user) return fail(401, "登录已过期，请重新登录");
+  if (!userPermissions(user).online) return fail(403, "你的联机权限已被关闭");
   const body = (await readJson(request)) || {};
   const code = String(body.code || "").trim().toUpperCase();
   const row = await loadRoom(db, code);
@@ -606,6 +647,8 @@ async function handleRoomRematch(db, request, code) {
   const { user, row, error } = await roomForParticipant(db, request, code);
   if (error) return error;
   if (row.status !== "finished") return fail(409, "对局还没结束");
+  const limitErr = await checkRoomCreation(db, user);
+  if (limitErr && !row.rematch_code) return fail(429, limitErr);
   if (row.rematch_code) {
     const existing = await loadRoom(db, row.rematch_code);
     if (existing) return json({ ok: true, room: publicRoom(existing, user.id) });
@@ -613,7 +656,7 @@ async function handleRoomRematch(db, request, code) {
   const next = await insertRoom(db, {
     white_id: row.black_id, white_name: row.black_name,
     black_id: row.white_id, black_name: row.white_name,
-    status: "active", time_minutes: row.time_minutes,
+    status: "active", time_minutes: row.time_minutes, created_by: user.id,
   });
   if (!next) return fail(500, "创建房间失败，稍后再试");
   row.rematch_code = next.code;
@@ -663,12 +706,15 @@ async function handleAdminUsers(db, request) {
   if (error) return error;
   const rows = await db
     .prepare(
-      "SELECT u.id, u.username, u.nickname, u.role, u.created_at, " +
+      "SELECT u.id, u.username, u.nickname, u.role, u.created_at, u.banned, u.ban_reason, " +
+        "u.permissions, u.room_daily_limit, " +
+        "(SELECT COUNT(*) FROM rooms r WHERE r.created_by = u.id AND r.created_at >= ?) AS rooms_today, " +
+        "(SELECT locked_until FROM login_guard g WHERE g.username_lower = u.username_lower) AS locked_until, " +
         "d.version AS data_version, d.updated_at AS data_updated_at, LENGTH(d.data) AS data_bytes, " +
         "(SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS sessions " +
         "FROM users u LEFT JOIN user_data d ON d.user_id = u.id ORDER BY u.id"
     )
-    .bind(Date.now())
+    .bind(startOfTodayBeijing(Date.now()), Date.now())
     .all();
   return json({ ok: true, users: rows.results || [] });
 }
@@ -708,6 +754,66 @@ async function handleAdminDeleteUser(db, request, id) {
   await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(Number(id)).run();
   await db.prepare("DELETE FROM user_data WHERE user_id = ?").bind(Number(id)).run();
   await db.prepare("DELETE FROM users WHERE id = ?").bind(Number(id)).run();
+  return json({ ok: true });
+}
+
+async function handleAdminBan(db, request, id) {
+  const { user, error } = await adminUser(db, request);
+  if (error) return error;
+  if (Number(id) === user.id) return fail(400, "不能封禁自己");
+  const body = (await readJson(request)) || {};
+  const banned = body.banned ? 1 : 0;
+  const reason = banned ? String(body.reason || "").slice(0, 100) : null;
+  await db
+    .prepare("UPDATE users SET banned = ?, ban_reason = ? WHERE id = ?")
+    .bind(banned, reason, Number(id))
+    .run();
+  if (banned) {
+    await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(Number(id)).run();
+  }
+  return json({ ok: true });
+}
+
+async function handleAdminPermissions(db, request, id) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const body = (await readJson(request)) || {};
+  const permissions = JSON.stringify({
+    online: body.online !== false,
+    createRoom: body.createRoom !== false,
+  });
+  let limit = body.roomDailyLimit;
+  if (limit === null || limit === undefined || limit === "") limit = null;
+  else {
+    limit = Number(limit);
+    if (!Number.isInteger(limit) || limit < -1 || limit > 10000) {
+      return fail(400, "每日上限需为 -1（不限）到 10000 的整数，留空为默认 20");
+    }
+  }
+  await db
+    .prepare("UPDATE users SET permissions = ?, room_daily_limit = ? WHERE id = ?")
+    .bind(permissions, limit, Number(id))
+    .run();
+  return json({ ok: true });
+}
+
+async function handleAdminForceLogout(db, request, id) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(Number(id)).run();
+  return json({ ok: true });
+}
+
+async function handleAdminUnlock(db, request, id) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const target = await db
+    .prepare("SELECT username_lower FROM users WHERE id = ?")
+    .bind(Number(id))
+    .first();
+  if (target) {
+    await db.prepare("DELETE FROM login_guard WHERE username_lower = ?").bind(target.username_lower).run();
+  }
   return json({ ok: true });
 }
 
@@ -765,9 +871,13 @@ export async function onRequest(context) {
     if (path === "/api/admin/overview" && request.method === "GET") return await handleAdminOverview(env.DB, request);
     if (path === "/api/admin/users" && request.method === "GET") return await handleAdminUsers(env.DB, request);
     if (path === "/api/admin/rooms" && request.method === "GET") return await handleAdminRooms(env.DB, request);
-    const adminUserMatch = path.match(/^\/api\/admin\/users\/(\d+)\/(role|reset-password)$/);
+    const adminUserMatch = path.match(/^\/api\/admin\/users\/(\d+)\/(role|reset-password|ban|permissions|force-logout|unlock)$/);
     if (adminUserMatch && request.method === "POST") {
       if (adminUserMatch[2] === "role") return await handleAdminSetRole(env.DB, request, adminUserMatch[1]);
+      if (adminUserMatch[2] === "ban") return await handleAdminBan(env.DB, request, adminUserMatch[1]);
+      if (adminUserMatch[2] === "permissions") return await handleAdminPermissions(env.DB, request, adminUserMatch[1]);
+      if (adminUserMatch[2] === "force-logout") return await handleAdminForceLogout(env.DB, request, adminUserMatch[1]);
+      if (adminUserMatch[2] === "unlock") return await handleAdminUnlock(env.DB, request, adminUserMatch[1]);
       return await handleAdminResetPassword(env.DB, request, adminUserMatch[1]);
     }
     const adminDeleteUser = path.match(/^\/api\/admin\/users\/(\d+)$/);

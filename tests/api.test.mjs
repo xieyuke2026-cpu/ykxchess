@@ -46,6 +46,13 @@ function fakeDb() {
         if (sql.includes("FROM login_guard")) {
           return guard.get(args[0]) || null;
         }
+        if (sql.includes("COUNT(*) AS n FROM rooms")) {
+          return { n: rooms.filter((r) => r.created_by === args[0] && r.created_at >= args[1]).length };
+        }
+        if (sql.includes("SELECT username_lower FROM users WHERE id")) {
+          const u = users.find((x) => x.id === args[0]);
+          return u ? { username_lower: u.username_lower } : null;
+        }
         if (sql.includes("FROM rooms WHERE code")) {
           return rooms.find((r) => r.code === args[0]) || null;
         }
@@ -75,6 +82,10 @@ function fakeDb() {
           sessions.set(args[0], { user_id: args[1], created_at: args[2], expires_at: args[3] });
           return { meta: {} };
         }
+        if (sql.startsWith("DELETE FROM sessions WHERE user_id")) {
+          for (const [k, v] of sessions) if (v.user_id === args[0]) sessions.delete(k);
+          return { meta: {} };
+        }
         if (sql.startsWith("DELETE FROM sessions")) {
           sessions.delete(args[0]);
           return { meta: {} };
@@ -92,7 +103,7 @@ function fakeDb() {
           return { meta: {} };
         }
         if (sql.startsWith("INSERT INTO rooms")) {
-          const cols = ["code","white_id","black_id","white_name","black_name","fen","moves","turn","status","result","reason","draw_offer_by","time_minutes","white_ms","black_ms","last_move_at","rematch_code","created_at","updated_at","version"];
+          const cols = ["code","white_id","black_id","white_name","black_name","fen","moves","turn","status","result","reason","draw_offer_by","time_minutes","white_ms","black_ms","last_move_at","rematch_code","created_at","updated_at","version","created_by"];
           if (rooms.some((r) => r.code === args[0])) throw new Error("UNIQUE constraint failed");
           const row = { id: nextRoomId++ };
           cols.forEach((c, i) => { row[c] = args[i]; });
@@ -103,6 +114,16 @@ function fakeDb() {
           const cols = ["white_id","black_id","white_name","black_name","fen","moves","turn","status","result","reason","draw_offer_by","white_ms","black_ms","last_move_at","rematch_code","updated_at","version"];
           const row = rooms.find((r) => r.id === args[args.length - 1]);
           cols.forEach((c, i) => { row[c] = args[i]; });
+          return { meta: {} };
+        }
+        if (sql.startsWith("UPDATE users SET banned")) {
+          const u = users.find((x) => x.id === args[2]);
+          if (u) { u.banned = args[0]; u.ban_reason = args[1]; }
+          return { meta: {} };
+        }
+        if (sql.startsWith("UPDATE users SET permissions")) {
+          const u = users.find((x) => x.id === args[2]);
+          if (u) { u.permissions = args[0]; u.room_daily_limit = args[1]; }
           return { meta: {} };
         }
         if (sql.startsWith("UPDATE users SET role")) {
@@ -297,4 +318,35 @@ test("admin endpoints require developer role", async () => {
   assert.equal(overview.body.counts.users, 1);
   const users = await call(db, "GET", "/api/admin/users", undefined, reg.body.token);
   assert.equal(users.body.users[0].username, "boss");
+});
+
+test("daily room limit, permissions and ban", async () => {
+  const db = fakeDb();
+  const admin = await call(db, "POST", "/api/auth/register", { username: "admin1", password: "secret123" });
+  db._users[0].role = "developer";
+  const user = await call(db, "POST", "/api/auth/register", { username: "player1", password: "secret123" });
+  const uid = db._users[1].id;
+
+  // 上限设为 2：第 3 个房间被拒
+  await call(db, "POST", `/api/admin/users/${uid}/permissions`,
+    { online: true, createRoom: true, roomDailyLimit: 2 }, admin.body.token);
+  assert.equal((await call(db, "POST", "/api/rooms", { side: "white" }, user.body.token)).status, 200);
+  assert.equal((await call(db, "POST", "/api/rooms", { side: "white" }, user.body.token)).status, 200);
+  const third = await call(db, "POST", "/api/rooms", { side: "white" }, user.body.token);
+  assert.equal(third.status, 429);
+
+  // 关闭建房权限
+  await call(db, "POST", `/api/admin/users/${uid}/permissions`,
+    { online: true, createRoom: false, roomDailyLimit: -1 }, admin.body.token);
+  const denied = await call(db, "POST", "/api/rooms", { side: "white" }, user.body.token);
+  assert.equal(denied.status, 429);
+
+  // 封禁：会话失效 + 登录被拒；解封后可登录
+  await call(db, "POST", `/api/admin/users/${uid}/ban`, { banned: true, reason: "测试" }, admin.body.token);
+  assert.equal((await call(db, "GET", "/api/me", undefined, user.body.token)).status, 401);
+  const login = await call(db, "POST", "/api/auth/login", { username: "player1", password: "secret123" });
+  assert.equal(login.status, 403);
+  await call(db, "POST", `/api/admin/users/${uid}/ban`, { banned: false }, admin.body.token);
+  const relogin = await call(db, "POST", "/api/auth/login", { username: "player1", password: "secret123" });
+  assert.equal(relogin.status, 200);
 });
