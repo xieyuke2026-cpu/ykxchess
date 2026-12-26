@@ -30,30 +30,18 @@ GitHub Pages 镜像和单文件版连不上后端时自动回退本地账号，�
 ## 第四步：建表
 
 打开 D1 的 `ykx-chess` 数据库 →「控制台」页签。
-**控制台一次只执行一条语句**，把下面四条逐条粘贴、逐条执行：
-
-```sql
-CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL, username_lower TEXT NOT NULL UNIQUE, nickname TEXT NOT NULL, salt TEXT NOT NULL, pass_hash TEXT NOT NULL, iterations INTEGER NOT NULL, role TEXT NOT NULL DEFAULT 'user', created_at INTEGER NOT NULL);
-```
-
-```sql
-CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
-```
-
-```sql
-CREATE TABLE IF NOT EXISTS user_data (user_id INTEGER PRIMARY KEY REFERENCES users(id), data TEXT NOT NULL, version INTEGER NOT NULL, updated_at INTEGER NOT NULL);
-```
-
-```sql
-CREATE TABLE IF NOT EXISTS login_guard (username_lower TEXT PRIMARY KEY, fails INTEGER NOT NULL, locked_until INTEGER NOT NULL);
-```
+**控制台一次只执行一条语句**：把仓库 [`db/schema.sql`](db/schema.sql) 里的
+每条 `CREATE TABLE` 逐条粘贴、逐条执行（共 11 张表：users / sessions /
+user_data / login_guard / rooms / messages / notifications / ip_events /
+room_creations / settings / admin_logs）。schema.sql 是唯一真值来源，
+新版本加表/加列时以它为准，线上库用 `ALTER TABLE` 补齐。
 
 ## 第五步：验证
 
 浏览器打开 `https://ykx-chess.pages.dev/api/health`，应看到：
 
 ```json
-{"ok":true,"service":"ykx-chess","db":true}
+{"ok":true,"service":"ykx-chess","version":"1.15.0","db":true,"maintenance":false,...}
 ```
 
 然后打开 `https://ykx-chess.pages.dev`，进账号页注册一个账号：
@@ -70,6 +58,13 @@ CREATE TABLE IF NOT EXISTS login_guard (username_lower TEXT PRIMARY KEY, fails I
 | POST | `/api/auth/logout` | 登出，吊销当前会话 |
 | GET | `/api/me` | 当前账号 + 云端数据 |
 | PUT | `/api/data` | 保存数据（带版本号乐观锁，冲突返回 409 与云端副本） |
+| POST | `/api/auth/change-password` | 修改密码（旧密码验证，吊销其他会话） |
+| POST/GET | `/api/rooms`、`/api/rooms/join`、`/api/rooms/:code/...` | 联机房间：创建/加入/走子/认输/求和/再来一局/取消/观战/聊天 |
+| GET | `/api/rooms/lobby`、`/api/leaderboard` | 公开大厅、联机排行榜 |
+| POST | `/api/matchmaking` | 快速匹配 |
+| POST | `/api/member/apply` | 申请会员（前 5% ELO，开发者审批） |
+| GET/POST | `/api/notifications`、`/api/notifications/read` | 通知中心 |
+| * | `/api/admin/*` | 管理接口（仅 developer）：用户/房间/封禁/会员/维护/广播/日志/统计 |
 
 安全说明：密码用 PBKDF2-SHA256（10 万轮）加随机盐存储，明文不落库；
 会话 token 只以 SHA-256 哈希存库，30 天过期；同一账号连续登录失败 5 次锁定 10 分钟。

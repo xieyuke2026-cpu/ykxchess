@@ -32,6 +32,9 @@ CI 会跑同样的检查，生成文件不同步会直接红。
 | 棋盘绘制 / 通用 UI | `assets/js/ui.js` |
 | 样式 | `assets/css/app.css` |
 | AI 算法说明页内容 | `docs/ai-algorithm.md`，然后 `npm run build` |
+| 后端接口（账号 / 联机 / 管理） | `functions/api/[[path]].js`，新 SQL 形状要同步扩 `tests/api.test.mjs` 的 fake D1 |
+| 数据库表结构 | `db/schema.sql`（线上 D1 需手动 ALTER，见 DEPLOY.md） |
+| 双语翻译 | `assets/js/i18n.js` 词典 |
 
 `assets/js/engine-src.js` 与 `assets/js/content.js` 是生成文件，**不要手改**。
 

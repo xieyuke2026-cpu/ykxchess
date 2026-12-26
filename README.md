@@ -18,6 +18,7 @@
 - **中文 / English 双语**：首次进入先选语言，再可选注册；设置里可切换
 - **联机对战**：邀请码房间 / 公开大厅 / 自动匹配真人对弈（需云端账号），服务器校验走子，支持棋钟、认输、求和、再来一局、房间聊天（带审查）与观战
 - **联机 ELO 与会员**：排行榜、会员申请（前 5%）与开发者审批，会员/开发者专属标识与更高上限
+- **通知中心**：封禁/禁言/会员变动等站内通知，维护模式与定时维护（前端自动提示）
 - **残局训练**：单后对单王（KQK）、单车对单王（KRK）、双象对单王（KBBK），引擎以最优走法应招
 - **自研引擎**：Negamax + Alpha-Beta 剪枝、迭代加深、换位表、空着裁剪、LMR、杀手/历史启发、PeSTO 风格评估、开局库、残局知识，运行在 Web Worker 里不阻塞界面。算法细节见 [docs/ai-algorithm.md](docs/ai-algorithm.md)
 - **局面面板**：实时评估条与五维度评分（子力 / 位置 / 兵结构 / 王安全 / 主动权）、开局识别
@@ -69,13 +70,14 @@ assets/
   js/engine-client.js   Worker 客户端（失败时回退主线程）
   js/store.js           设置 / 账号 / 对局库（本地优先）
   js/cloud.js           云端账号与数据同步（连不上后端时回退本地）
+  js/i18n.js            中英双语（首次选语言，英文模式自动翻译界面）
   js/ui.js              棋盘绘制与通用 UI 工具
   js/icons.js           Lucide 图标（内联 SVG）
   js/content.js         生成文件：算法文档嵌入
   pieces/ avatars/ textures/ fonts/   素材（授权见 ATTRIBUTIONS.md）
 docs/                   算法说明与架构文档
 tools/                  构建 / 检查 / 本地服务器脚本
-functions/api/          后端接口（Cloudflare Pages Functions）
+functions/api/          后端接口（Cloudflare Pages Functions，含聊天违禁词表）
 db/schema.sql           D1 表结构
 tests/                  引擎与接口测试
 ```
