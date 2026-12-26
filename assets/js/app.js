@@ -2116,6 +2116,13 @@
   }
 
   function renderAccount() {
+    /* 云端镜像账号但云端会话已没了（封禁/强制下线后残留）：清掉，回到登录表单 */
+    var cur = Store.currentUser();
+    if (cur && cur.pass === "cloud" && window.Cloud && !Cloud.token &&
+        Cloud.state && Cloud.state.available) {
+      Store.logout();
+      renderAcctChip();
+    }
     var user = Store.currentUser();
     var body = el("accountBody");
     if (user) {
@@ -2299,8 +2306,19 @@
     Store.applyTheme();
     if (window.Cloud) {
       var lastPulledAt = null;
+      var lastExpiredAt = null;
       Cloud.onChange(function (state) {
         if (el("cloudStatus")) { el("cloudStatus").textContent = cloudStatusText(); }
+        /* 会话失效（封禁/强制下线/过期）：清本地登录态并明确提示 */
+        if (state && state.sessionExpiredAt && state.sessionExpiredAt !== lastExpiredAt) {
+          lastExpiredAt = state.sessionExpiredAt;
+          Store.logout();
+          renderAcctChip();
+          if (S.route === "account") { renderAccount(); }
+          if (S.route === "online") { renderOnline(); }
+          if (S.route === "home") { renderHome(); }
+          UI.toast("登录已失效（可能被封禁或强制下线），请重新登录");
+        }
         /* 自动同步拉到了其他设备的更新：刷新当前页（不动进行中的对局） */
         if (state && state.pulledAt && state.pulledAt !== lastPulledAt) {
           lastPulledAt = state.pulledAt;

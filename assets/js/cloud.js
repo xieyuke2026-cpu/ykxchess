@@ -31,7 +31,8 @@
     syncing: false,
     dirty: false,
     error: null,
-    pulledAt: null
+    pulledAt: null,
+    sessionExpiredAt: null
   };
 
   var listeners = [];
@@ -171,8 +172,9 @@
     });
   }
 
-  function logout() {
+  function logout(expired) {
     var done = function () {
+      if (expired) { state.sessionExpiredAt = Date.now(); }
       lsSet(TOKEN_KEY, null);
       lsSet(META_KEY, null);
       state.username = null;
@@ -195,7 +197,7 @@
       if (!available) { return false; }
       return request("/api/me").then(function (data) {
         if (!data.ok) {
-          if (data._status === 401) { return logout().then(function () { return false; }); }
+          if (data._status === 401) { return logout(true).then(function () { return false; }); }
           return false;
         }
         state.username = data.user.username;
@@ -270,7 +272,7 @@
     return request("/api/me").then(function (data) {
       pulling = false;
       if (!data.ok) {
-        if (data._status === 401) { return logout().then(function () { return false; }); }
+        if (data._status === 401) { return logout(true).then(function () { return false; }); }
         return false;
       }
       if ((data.version || 0) > state.version) {
