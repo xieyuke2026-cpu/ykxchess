@@ -138,7 +138,7 @@ async function authUser(db, request) {
 }
 
 function publicUser(row) {
-  return { username: row.username, nickname: row.nickname, role: row.role || "user", member: Boolean(row.member), elo: row.elo || 1200, createdAt: row.created_at };
+  return { username: row.username, nickname: row.nickname, role: row.role || "user", member: Boolean(row.member), elo: row.role === "developer" ? DEV_ELO : (row.elo || 1200), createdAt: row.created_at };
 }
 
 async function loadData(db, userId) {
@@ -432,6 +432,7 @@ async function insertRoom(db, fields) {
 }
 
 const DEFAULT_ROOM_DAILY_LIMIT = 20;
+const DEV_ELO = 676767; // 开发者专属 ELO（67）
 
 function userPermissions(user) {
   let parsed = {};
@@ -882,6 +883,9 @@ async function handleLeaderboard(db, request) {
       "FROM users WHERE online_games > 0 AND banned = 0 ORDER BY elo DESC, online_games DESC LIMIT 50"
     )
     .all();
+  const leaders = (rows.results || [])
+    .map((r) => ({ ...r, displayElo: r.role === "developer" ? DEV_ELO : (r.elo || 1200) }))
+    .sort((a, b) => b.displayElo - a.displayElo);
   let me = null;
   if (user) {
     const mine = await db
@@ -894,19 +898,19 @@ async function handleLeaderboard(db, request) {
       .prepare("SELECT COUNT(*) AS n FROM users WHERE online_games > 0 AND banned = 0")
       .first();
     me = {
-      elo: mine.elo || 1200,
+      elo: user.role === "developer" ? DEV_ELO : (mine.elo || 1200),
       games: mine.online_games || 0,
       member: Boolean(mine.member),
       application: mine.member_application || null,
-      rank: (mine.online_games || 0) > 0 ? (rankRow.n || 0) + 1 : null,
+      rank: user.role === "developer" ? 1 : ((mine.online_games || 0) > 0 ? (rankRow.n || 0) + 1 : null),
       totalRanked: totalRow.n || 0,
     };
   }
   return json({
     ok: true,
-    leaders: (rows.results || []).map((r, i) => ({
+    leaders: leaders.map((r, i) => ({
       rank: i + 1, username: r.username, nickname: r.nickname,
-      role: r.role || "user", member: Boolean(r.member), elo: r.elo || 1200,
+      role: r.role || "user", member: Boolean(r.member), elo: r.displayElo,
       games: r.online_games, wins: r.online_wins, draws: r.online_draws, losses: r.online_losses,
     })),
     me,
