@@ -1360,6 +1360,50 @@ async function getMaintenance(db) {
   return maintenanceCache;
 }
 
+async function handleAdminBroadcast(db, request) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const body = (await readJson(request)) || {};
+  const title = String(body.title || "").trim().slice(0, 80);
+  const text = String(body.body || "").trim().slice(0, 500);
+  if (!title) return fail(400, "通知标题不能为空");
+  const rows = await db.prepare("SELECT id FROM users WHERE banned = 0").all();
+  let sent = 0;
+  for (const u of rows.results || []) {
+    await notify(db, u.id, "broadcast", title, text);
+    sent++;
+  }
+  return json({ ok: true, sent });
+}
+
+async function handleAdminCleanup(db, request) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const body = (await readJson(request)) || {};
+  const now = Date.now();
+  let deleted = 0;
+  if (body.target === "sessions") {
+    const r = await db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now).run();
+    deleted = r.meta?.changes || 0;
+  } else if (body.target === "rooms") {
+    const r = await db.prepare(
+      "DELETE FROM rooms WHERE status = 'finished' AND updated_at < ?"
+    ).bind(now - 30 * 86400000).run();
+    deleted = r.meta?.changes || 0;
+  } else if (body.target === "messages") {
+    const r = await db.prepare("DELETE FROM messages WHERE created_at < ?")
+      .bind(now - 90 * 86400000).run();
+    deleted = r.meta?.changes || 0;
+  } else if (body.target === "ip_events") {
+    const r = await db.prepare("DELETE FROM ip_events WHERE created_at < ?")
+      .bind(now - 86400000).run();
+    deleted = r.meta?.changes || 0;
+  } else {
+    return fail(400, "未知清理目标");
+  }
+  return json({ ok: true, deleted });
+}
+
 async function handleAdminMaintenance(db, request) {
   const { error } = await adminUser(db, request);
   if (error) return error;
@@ -1406,7 +1450,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.12.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.13.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
@@ -1421,6 +1465,8 @@ export async function onRequest(context) {
       }
     }
     if (path === "/api/admin/maintenance") return await handleAdminMaintenance(env.DB, request);
+    if (path === "/api/admin/broadcast" && request.method === "POST") return await handleAdminBroadcast(env.DB, request);
+    if (path === "/api/admin/cleanup" && request.method === "POST") return await handleAdminCleanup(env.DB, request);
     if (path === "/api/auth/register" && request.method === "POST") return await handleRegister(env.DB, request);
     if (path === "/api/auth/login" && request.method === "POST") return await handleLogin(env.DB, request);
     if (path === "/api/auth/logout" && request.method === "POST") return await handleLogout(env.DB, request);
