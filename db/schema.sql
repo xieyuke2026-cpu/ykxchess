@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL DEFAULT 'user',
   banned INTEGER NOT NULL DEFAULT 0,
   ban_reason TEXT,
+  ban_until INTEGER,
   permissions TEXT,
   room_daily_limit INTEGER,
   elo INTEGER NOT NULL DEFAULT 1200,
@@ -31,7 +32,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id),
   created_at INTEGER NOT NULL,
-  expires_at INTEGER NOT NULL
+  expires_at INTEGER NOT NULL,
+  last_seen_at INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS user_data (

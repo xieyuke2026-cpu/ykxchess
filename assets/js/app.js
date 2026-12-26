@@ -2380,7 +2380,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.11.1";
+      var APP_VERSION = "1.12.0";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.version && (function () {

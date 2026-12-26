@@ -227,8 +227,8 @@ function fakeDb() {
           return { meta: {} };
         }
         if (sql.startsWith("UPDATE users SET banned")) {
-          const u = users.find((x) => x.id === args[2]);
-          if (u) { u.banned = args[0]; u.ban_reason = args[1]; }
+          const u = users.find((x) => x.id === args[3] ?? args[2]);
+          if (u) { u.banned = args[0]; u.ban_reason = args[1]; u.ban_until = args[2] ?? null; }
           return { meta: {} };
         }
         if (sql.startsWith("UPDATE users SET permissions")) {

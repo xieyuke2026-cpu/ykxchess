@@ -149,13 +149,25 @@ async function authUser(db, request) {
   if (!match) return null;
   const row = await db
     .prepare(
-      "SELECT u.id, u.username, u.nickname, u.role, u.created_at, u.banned, u.permissions, u.room_daily_limit, u.member, u.elo, s.expires_at " +
+      "SELECT u.id, u.username, u.nickname, u.role, u.created_at, u.banned, u.ban_until, u.permissions, u.room_daily_limit, u.member, u.elo, s.expires_at, s.last_seen_at, s.token_hash " +
         "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?"
     )
     .bind(await sha256Hex(match[1].trim()))
     .first();
   if (!row || row.expires_at < Date.now()) return null;
-  if (row.banned) return null;
+  if (row.banned) {
+    if (row.ban_until && row.ban_until <= Date.now()) {
+      await db.prepare("UPDATE users SET banned = 0, ban_reason = NULL, ban_until = NULL WHERE id = ?")
+        .bind(row.id).run();
+      row.banned = 0;
+    } else {
+      return null;
+    }
+  }
+  if (!row.last_seen_at || Date.now() - row.last_seen_at > 60000) {
+    db.prepare("UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?")
+      .bind(Date.now(), row.token_hash).run().catch(() => {});
+  }
   return row;
 }
 
@@ -245,7 +257,7 @@ async function handleLogin(db, request) {
   }
 
   const user = await db
-    .prepare("SELECT id, username, nickname, role, salt, pass_hash, iterations, created_at, banned, ban_reason, member, elo FROM users WHERE username_lower = ?")
+    .prepare("SELECT id, username, nickname, role, salt, pass_hash, iterations, created_at, banned, ban_reason, ban_until, member, elo FROM users WHERE username_lower = ?")
     .bind(lower)
     .first();
 
@@ -272,8 +284,15 @@ async function handleLogin(db, request) {
     return fail(401, "用户名或密码不正确");
   }
 
+  if (user.banned && user.ban_until && user.ban_until <= Date.now()) {
+    await db.prepare("UPDATE users SET banned = 0, ban_reason = NULL, ban_until = NULL WHERE id = ?")
+      .bind(user.id).run();
+    user.banned = 0;
+  }
   if (user.banned) {
-    return fail(403, "该账号已被封禁" + (user.ban_reason ? "：" + user.ban_reason : ""));
+    const until = user.ban_until
+      ? "（至 " + new Date(user.ban_until).toISOString().slice(0, 16).replace("T", " ") + " UTC）" : "";
+    return fail(403, "该账号已被封禁" + until + (user.ban_reason ? "：" + user.ban_reason : ""));
   }
   await db.prepare("DELETE FROM login_guard WHERE username_lower = ?").bind(lower).run();
   const token = await createSession(db, user.id);
@@ -773,17 +792,23 @@ async function handleAdminUsers(db, request) {
   if (error) return error;
   const rows = await db
     .prepare(
-      "SELECT u.id, u.username, u.nickname, u.role, u.created_at, u.banned, u.ban_reason, " +
+      "SELECT u.id, u.username, u.nickname, u.role, u.created_at, u.banned, u.ban_reason, u.ban_until, " +
         "u.permissions, u.room_daily_limit, u.member, u.member_application, u.chat_muted, u.elo, u.online_games, " +
         "(SELECT COUNT(*) FROM rooms r WHERE r.created_by = u.id AND r.created_at >= ?) AS rooms_today, " +
         "(SELECT locked_until FROM login_guard g WHERE g.username_lower = u.username_lower) AS locked_until, " +
         "d.version AS data_version, d.updated_at AS data_updated_at, LENGTH(d.data) AS data_bytes, " +
-        "(SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS sessions " +
+        "(SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS sessions, " +
+        "(SELECT MAX(last_seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen_at " +
         "FROM users u LEFT JOIN user_data d ON d.user_id = u.id ORDER BY u.id"
     )
     .bind(startOfTodayBeijing(Date.now()), Date.now())
     .all();
-  return json({ ok: true, users: rows.results || [] });
+  const now = Date.now();
+  const users = (rows.results || []).map((u) => ({
+    ...u,
+    online: Boolean(u.last_seen_at && now - u.last_seen_at < 180000),
+  }));
+  return json({ ok: true, users });
 }
 
 async function handleAdminSetRole(db, request, id) {
@@ -840,9 +865,14 @@ async function handleAdminBan(db, request, id) {
   const body = (await readJson(request)) || {};
   const banned = body.banned ? 1 : 0;
   const reason = banned ? String(body.reason || "").slice(0, 100) : null;
+  let banUntil = null;
+  if (banned && body.durationHours) {
+    const hours = Number(body.durationHours);
+    if (hours > 0 && hours <= 24 * 365) banUntil = Date.now() + hours * 3600000;
+  }
   await db
-    .prepare("UPDATE users SET banned = ?, ban_reason = ? WHERE id = ?")
-    .bind(banned, reason, Number(id))
+    .prepare("UPDATE users SET banned = ?, ban_reason = ?, ban_until = ? WHERE id = ?")
+    .bind(banned, reason, banUntil, Number(id))
     .run();
   if (banned) {
     await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(Number(id)).run();
@@ -1376,7 +1406,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.11.1", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.12.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
