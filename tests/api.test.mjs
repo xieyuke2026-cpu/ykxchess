@@ -448,6 +448,11 @@ test("matchmaking, elo, leaderboard, chat moderation, spectate", async () => {
   assert.equal(chat.status, 200);
   const bad = await call(db, "POST", `/api/rooms/${code}/chat`, { text: "加微信详聊" }, white.body.token);
   assert.equal(bad.status, 400);
+  await new Promise((r) => setTimeout(r, 2100));
+  const enBad = await call(db, "POST", `/api/rooms/${code}/chat`, { text: "you are a bitch" }, white.body.token);
+  assert.equal(enBad.status, 400);
+  const enOk = await call(db, "POST", `/api/rooms/${code}/chat`, { text: "nice class, good analysis" }, white.body.token);
+  assert.equal(enOk.status, 200);
   // 下满 4 步后黑认输，ELO 结算
   await call(db, "POST", `/api/rooms/${code}/move`, { move: "e2e4", ply: 0 }, white.body.token);
   await call(db, "POST", `/api/rooms/${code}/move`, { move: "e7e5", ply: 1 }, black.body.token);

@@ -58,3 +58,8 @@ ykx-chess 的代码采用 MIT 许可证（见 [LICENSE](LICENSE)）。随仓库�
 - CC BY-SA 4.0 — https://creativecommons.org/licenses/by-sa/4.0/
 - OFL-1.1 — https://openfontlicense.org/open-font-license-official-text/
 - ISC — https://github.com/lucide-icons/lucide/blob/main/LICENSE
+
+## 聊天审查词库
+
+- 中文词表来自 [konsheng/Sensitive-lexicon](https://github.com/konsheng/Sensitive-lexicon)（MIT License），取广告、色情、暴恐、涉枪涉爆、政治、反动、其他分类并剔除明显误伤词，生成于 `functions/api/banned-words.js`。
+- 英文词表来自 [words/cuss](https://github.com/words/cuss)（MIT License © Titus Wormer），取 sureness = 2 的词条。

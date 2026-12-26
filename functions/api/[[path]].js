@@ -305,6 +305,7 @@ async function handlePutData(db, request) {
 /* ---------------- 联机对战房间 ---------------- */
 
 import "../../assets/js/engine.js";
+import { BANNED_ZH, BANNED_EN } from "./banned-words.js";
 const Engine = globalThis.ChessEngine;
 const INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const ROOM_CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -1051,14 +1052,27 @@ async function handleSpectate(db, request, code) {
 /* ---------------- 房间聊天（带审查） ---------------- */
 
 const CHAT_BANNED_WORDS = [
-  "傻逼", "煞笔", "sb", "nmsl", "cnm", "操你", "草你", "妈的", "fuck", "shit", "bitch",
+  "傻逼", "煞笔", "sb", "nmsl", "cnm", "操你", "草你", "妈的",
   "加微信", "加qq", "加q", "刷单", "赌博", "博彩", "色情", "裸聊", "代练", "外挂出售",
 ];
+const BANNED_EN_SET = new Set(BANNED_EN);
 
 function chatViolation(text) {
   const lower = text.toLowerCase().replace(/\s+/g, "");
   for (const word of CHAT_BANNED_WORDS) {
     if (lower.includes(word)) return word;
+  }
+  for (const word of BANNED_ZH) {
+    if (lower.includes(word)) return word;
+  }
+  // 英文按词匹配，避免 class/analysis 这类误伤；短语做子串匹配
+  const tokens = text.toLowerCase().match(/[a-z][a-z'-]*/g) || [];
+  for (const token of tokens) {
+    if (BANNED_EN_SET.has(token)) return token;
+  }
+  const spaced = " " + text.toLowerCase().replace(/\s+/g, " ") + " ";
+  for (const word of BANNED_EN) {
+    if (word.includes(" ") && spaced.includes(word)) return word;
   }
   if (/(1[3-9]\d{9})/.test(text)) return "手机号";
   if (/(https?:\/\/|www\.)/i.test(text)) return "链接";
