@@ -769,6 +769,55 @@ async function adminUser(db, request) {
   return { user };
 }
 
+async function adminLog(db, actor, action, target, detail) {
+  try {
+    await db.prepare("INSERT INTO admin_logs (actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?)")
+      .bind(actor || "", action, target || "", String(detail || "").slice(0, 300), Date.now()).run();
+  } catch (e) { /* 日志失败不影响操作 */ }
+}
+
+async function handleAdminLogs(db, request) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const rows = await db.prepare("SELECT * FROM admin_logs ORDER BY id DESC LIMIT 100").all();
+  return json({ ok: true, logs: rows.results || [] });
+}
+
+async function handleAdminStats(db, request) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const days = [];
+  const today = startOfTodayBeijing(Date.now());
+  for (let i = 13; i >= 0; i--) {
+    const start = today - i * 86400000;
+    const end = start + 86400000;
+    const [u, r, m] = await Promise.all([
+      db.prepare("SELECT COUNT(*) AS c FROM users WHERE created_at >= ? AND created_at < ?").bind(start, end).first(),
+      db.prepare("SELECT COUNT(*) AS c FROM rooms WHERE created_at >= ? AND created_at < ?").bind(start, end).first(),
+      db.prepare("SELECT COUNT(*) AS c FROM messages WHERE created_at >= ? AND created_at < ?").bind(start, end).first(),
+    ]);
+    days.push({ date: new Date(start + 8 * 3600000).toISOString().slice(5, 10),
+      users: u?.c || 0, rooms: r?.c || 0, messages: m?.c || 0 });
+  }
+  return json({ ok: true, days });
+}
+
+async function handleAdminUserDetail(db, request, id) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const uid = Number(id);
+  const [rooms, messages, notifications] = await Promise.all([
+    db.prepare("SELECT code, status, white_name, black_name, result, reason, created_at FROM rooms WHERE white_id = ? OR black_id = ? ORDER BY created_at DESC LIMIT 20")
+      .bind(uid, uid).all(),
+    db.prepare("SELECT room_code, text, deleted, created_at FROM messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 20")
+      .bind(uid).all(),
+    db.prepare("SELECT type, title, body, is_read, created_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 20")
+      .bind(uid).all(),
+  ]);
+  return json({ ok: true, rooms: rooms.results || [], messages: messages.results || [],
+    notifications: notifications.results || [] });
+}
+
 async function handleAdminOverview(db, request) {
   const { error } = await adminUser(db, request);
   if (error) return error;
@@ -820,6 +869,7 @@ async function handleAdminSetRole(db, request, id) {
     return fail(400, "不能取消自己的开发者权限");
   }
   await db.prepare("UPDATE users SET role = ? WHERE id = ?").bind(role, Number(id)).run();
+  await adminLog(db, user.username, "设置角色", "user#" + id, role);
   return json({ ok: true });
 }
 
@@ -880,6 +930,8 @@ async function handleAdminBan(db, request, id) {
   } else {
     await notify(db, id, "unban", "账号已解封", "欢迎回来");
   }
+  await adminLog(db, user.username, banned ? "封禁" : "解封", "user#" + id,
+    (reason || "") + (banUntil ? " 至 " + new Date(banUntil).toISOString() : banned ? " 永久" : ""));
   return json({ ok: true });
 }
 
@@ -907,9 +959,10 @@ async function handleAdminPermissions(db, request, id) {
 }
 
 async function handleAdminForceLogout(db, request, id) {
-  const { error } = await adminUser(db, request);
+  const { user, error } = await adminUser(db, request);
   if (error) return error;
   await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(Number(id)).run();
+  await adminLog(db, user.username, "强制下线", "user#" + id, "");
   await notify(db, id, "force-logout", "你已被强制下线", "重新登录即可继续使用");
   return json({ ok: true });
 }
@@ -1050,7 +1103,7 @@ async function handleMemberApply(db, request) {
 }
 
 async function handleAdminMember(db, request, id) {
-  const { error } = await adminUser(db, request);
+  const { user, error } = await adminUser(db, request);
   if (error) return error;
   const body = (await readJson(request)) || {};
   const action = body.action;
@@ -1071,7 +1124,7 @@ async function handleAdminMember(db, request, id) {
 }
 
 async function handleAdminMute(db, request, id) {
-  const { error } = await adminUser(db, request);
+  const { user, error } = await adminUser(db, request);
   if (error) return error;
   const body = (await readJson(request)) || {};
   await db.prepare("UPDATE users SET chat_muted = ? WHERE id = ?")
@@ -1361,7 +1414,7 @@ async function getMaintenance(db) {
 }
 
 async function handleAdminBroadcast(db, request) {
-  const { error } = await adminUser(db, request);
+  const { user, error } = await adminUser(db, request);
   if (error) return error;
   const body = (await readJson(request)) || {};
   const title = String(body.title || "").trim().slice(0, 80);
@@ -1373,6 +1426,7 @@ async function handleAdminBroadcast(db, request) {
     await notify(db, u.id, "broadcast", title, text);
     sent++;
   }
+  await adminLog(db, user.username, "全站通知", sent + " 人", title);
   return json({ ok: true, sent });
 }
 
@@ -1405,7 +1459,7 @@ async function handleAdminCleanup(db, request) {
 }
 
 async function handleAdminMaintenance(db, request) {
-  const { error } = await adminUser(db, request);
+  const { user, error } = await adminUser(db, request);
   if (error) return error;
   if (request.method === "GET") {
     maintenanceCache.at = 0;
@@ -1431,6 +1485,7 @@ async function handleAdminMaintenance(db, request) {
   ).bind(value).run();
   maintenanceCache.at = 0;
   const m = await getMaintenance(db);
+  await adminLog(db, user.username, "维护设置", "", value);
   return json({ ok: true, maintenance: m.value, message: m.message, schedule: m.schedule });
 }
 
@@ -1450,7 +1505,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.13.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.14.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
@@ -1465,6 +1520,10 @@ export async function onRequest(context) {
       }
     }
     if (path === "/api/admin/maintenance") return await handleAdminMaintenance(env.DB, request);
+    if (path === "/api/admin/logs" && request.method === "GET") return await handleAdminLogs(env.DB, request);
+    if (path === "/api/admin/stats" && request.method === "GET") return await handleAdminStats(env.DB, request);
+    const adminDetailMatch = path.match(/^\/api\/admin\/users\/(\d+)\/detail$/);
+    if (adminDetailMatch && request.method === "GET") return await handleAdminUserDetail(env.DB, request, adminDetailMatch[1]);
     if (path === "/api/admin/broadcast" && request.method === "POST") return await handleAdminBroadcast(env.DB, request);
     if (path === "/api/admin/cleanup" && request.method === "POST") return await handleAdminCleanup(env.DB, request);
     if (path === "/api/auth/register" && request.method === "POST") return await handleRegister(env.DB, request);
