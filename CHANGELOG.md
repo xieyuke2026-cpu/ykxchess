@@ -6,7 +6,7 @@
 
 ## [1.6.5] - 2026-12-26
 
-- 聊天审查词库扩充：中文 2253 词（konsheng/Sensitive-lexicon，MIT）+ 英文 1254 词（words/cuss，MIT），英文按词匹配防误伤
+- 聊天审查词库扩充：中文 2078 词（konsheng/Sensitive-lexicon，MIT）+ 英文 1254 词（words/cuss，MIT），英文按词匹配防误伤
 
 ## [1.6.4] - 2026-12-26
 
