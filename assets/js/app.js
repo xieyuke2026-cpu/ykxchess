@@ -2380,11 +2380,23 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.10.0";
+      var APP_VERSION = "1.10.1";
       var updateNotified = false;
       Cloud.onChange(function (state) {
-        if (state && state.version && state.version !== APP_VERSION && !updateNotified) {
+        var newer = state && state.version && (function () {
+          var a = String(state.version).split(".").map(Number);
+          var b = APP_VERSION.split(".").map(Number);
+          for (var i = 0; i < 3; i++) {
+            if ((a[i] || 0) !== (b[i] || 0)) { return (a[i] || 0) > (b[i] || 0); }
+          }
+          return false;
+        })();
+        if (newer && !updateNotified) {
           updateNotified = true;
+          try {
+            if (sessionStorage.getItem("ykx-reloaded-for") === state.version) { return; }
+            sessionStorage.setItem("ykx-reloaded-for", state.version);
+          } catch (e) { /* ignore */ }
           var inGame = S.route === "game" && S.game && !S.game.result;
           if (inGame) {
             UI.toast("新版本 v" + state.version + " 已发布，本局结束后刷新页面更新");

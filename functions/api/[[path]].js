@@ -1360,7 +1360,7 @@ export async function onRequest(context) {
       maintenance = m.value;
       maintenanceMessage = m.message;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.10.0", db: Boolean(env.DB), maintenance, maintenanceMessage });
+    return json({ ok: true, service: "ykx-chess", version: "1.10.1", db: Boolean(env.DB), maintenance, maintenanceMessage });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
