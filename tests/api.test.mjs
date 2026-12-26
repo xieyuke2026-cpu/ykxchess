@@ -12,6 +12,8 @@ function fakeDb() {
   const rooms = [];
   const messages = [];
   const notifications = [];
+  const ipEvents = [];
+  const roomCreations = new Map();
   let nextNotifId = 1;
   let nextMsgId = 1;
   let nextId = 1;
@@ -75,6 +77,13 @@ function fakeDb() {
           const mine = messages.filter((m) => m.room_code === args[0] && m.user_id === args[1]);
           return mine.length ? { created_at: mine[mine.length - 1].created_at } : null;
         }
+        if (sql.includes("COUNT(*) AS n FROM ip_events")) {
+          return { n: ipEvents.filter((e) => e.ip === args[0] && e.action === args[1] && e.created_at >= args[2]).length };
+        }
+        if (sql.includes("FROM room_creations")) {
+          const n = roomCreations.get(args[0] + ":" + args[1]);
+          return n == null ? null : { n };
+        }
         if (sql.includes("COUNT(*) AS n FROM rooms")) {
           return { n: rooms.filter((r) => r.created_by === args[0] && r.created_at >= args[1]).length };
         }
@@ -98,6 +107,31 @@ function fakeDb() {
         throw new Error("unexpected first(): " + sql);
       },
       async run() {
+        if (sql.startsWith("INSERT INTO ip_events")) {
+          ipEvents.push({ ip: args[0], action: args[1], created_at: args[2] });
+          return { meta: {} };
+        }
+        if (sql.startsWith("DELETE FROM ip_events")) {
+          for (let i = ipEvents.length - 1; i >= 0; i--) if (ipEvents[i].created_at < args[0]) ipEvents.splice(i, 1);
+          return { meta: {} };
+        }
+        if (sql.startsWith("INSERT INTO room_creations")) {
+          const key = args[0] + ":" + args[1];
+          roomCreations.set(key, (roomCreations.get(key) || 0) + 1);
+          return { meta: {} };
+        }
+        if (sql.startsWith("UPDATE rooms SET white_id = ?") || sql.startsWith("UPDATE rooms SET black_id = ?")) {
+          const side = sql.includes("white_id") ? "white" : "black";
+          const row = rooms.find((r) => r.id === args[4]);
+          if (!row || row.status !== "waiting" || row[side + "_id"]) return { meta: { changes: 0 } };
+          row[side + "_id"] = args[0];
+          row[side + "_name"] = args[1];
+          row.status = "active";
+          row.last_move_at = args[2];
+          row.updated_at = args[3];
+          row.version += 1;
+          return { meta: { changes: 1 } };
+        }
         if (sql.startsWith("INSERT INTO users")) {
           const [username, username_lower, nickname, salt, pass_hash, iterations, created_at] = args;
           if (users.some((u) => u.username_lower === username_lower)) {
@@ -420,7 +454,7 @@ test("admin endpoints require developer role", async () => {
 
 test("daily room limit, permissions and ban", async () => {
   const db = fakeDb();
-  const admin = await call(db, "POST", "/api/auth/register", { username: "admin1", password: "secret123" });
+  const admin = await call(db, "POST", "/api/auth/register", { username: "boss1", password: "secret123" });
   db._users[0].role = "developer";
   const user = await call(db, "POST", "/api/auth/register", { username: "player1", password: "secret123" });
   const uid = db._users[1].id;

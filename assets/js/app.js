@@ -2308,6 +2308,7 @@
   function refreshNotifications(announce) {
     if (!window.Cloud || !Cloud.token) { return Promise.resolve(); }
     return Cloud.api("/api/notifications").then(function (data) {
+      if (data && data._status === 401) { Cloud.pullNow(); return; }
       if (!data || !data.ok) { return; }
       var fresh = data.notifications.filter(function (n) {
         return !n.read && !notifState.seenIds[n.id];
@@ -2367,7 +2368,7 @@
     refreshNotifications(true);
     setInterval(function () {
       if (!document.hidden) { refreshNotifications(true); }
-    }, 60000);
+    }, 20000);
   }
 
   function init() {

@@ -15,3 +15,5 @@ npm-debug.log*
 *.log
 tmp/
 temp/
+.env
+.env.*

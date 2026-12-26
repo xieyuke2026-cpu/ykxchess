@@ -304,7 +304,7 @@
   window.addEventListener("online", pull);
   setInterval(function () {
     if (!document.hidden) { pull(); }
-  }, 60000);
+  }, 30000);
 
   Store.setPersistHook(schedulePush);
 
