@@ -1055,7 +1055,12 @@ const CHAT_BANNED_WORDS = [
   "傻逼", "煞笔", "sb", "nmsl", "cnm", "操你", "草你", "妈的",
   "加微信", "加qq", "加q", "刷单", "赌博", "博彩", "色情", "裸聊", "代练", "外挂出售",
 ];
-const BANNED_EN_SET = new Set(BANNED_EN);
+const BANNED_EN_SET = new Set([
+  ...BANNED_EN,
+  // cuss 里评级为 1 的核心脏词，手动补上
+  "fuck", "fucking", "shit", "bitch", "asshole", "bastard",
+  "dick", "pussy", "cunt", "motherfucker", "whore", "slut",
+]);
 
 function chatViolation(text) {
   const lower = text.toLowerCase().replace(/\s+/g, "");
