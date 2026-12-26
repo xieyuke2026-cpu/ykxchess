@@ -130,7 +130,7 @@ function fakeDb() {
           return { meta: {} };
         }
         if (sql.startsWith("INSERT INTO rooms")) {
-          const cols = ["code","white_id","black_id","white_name","black_name","fen","moves","turn","status","result","reason","draw_offer_by","time_minutes","white_ms","black_ms","last_move_at","rematch_code","created_at","updated_at","version","created_by","is_public","elo_applied"];
+          const cols = ["code","white_id","black_id","white_name","black_name","fen","moves","turn","status","result","reason","draw_offer_by","time_minutes","white_ms","black_ms","last_move_at","rematch_code","created_at","updated_at","version","created_by","is_public","elo_applied","is_matchmaking"];
           if (rooms.some((r) => r.code === args[0])) throw new Error("UNIQUE constraint failed");
           const row = { id: nextRoomId++ };
           cols.forEach((c, i) => { row[c] = args[i]; });

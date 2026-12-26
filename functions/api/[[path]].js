@@ -365,6 +365,7 @@ function publicRoom(row, userId) {
     blackMs: view.time_minutes ? view.black_ms : null,
     rematchCode: view.rematch_code || null,
     isPublic: view.is_public !== 0,
+    isMatchmaking: Boolean(view.is_matchmaking),
     createdAt: view.created_at,
     updatedAt: view.updated_at,
     serverNow: now,
@@ -400,7 +401,7 @@ async function insertRoom(db, fields) {
     fen: INITIAL_FEN, moves: "[]", turn: "white", status: "waiting",
     result: null, reason: null, draw_offer_by: null,
     time_minutes: 0, white_ms: 0, black_ms: 0, last_move_at: now,
-    rematch_code: null, created_at: now, updated_at: now, version: 1, created_by: null, is_public: 1, elo_applied: 0,
+    rematch_code: null, created_at: now, updated_at: now, version: 1, created_by: null, is_public: 1, elo_applied: 0, is_matchmaking: 0,
     ...fields,
   };
   if (row.time_minutes > 0) {
@@ -413,13 +414,13 @@ async function insertRoom(db, fields) {
         .prepare(
           "INSERT INTO rooms (code, white_id, black_id, white_name, black_name, fen, moves, turn, status, " +
             "result, reason, draw_offer_by, time_minutes, white_ms, black_ms, last_move_at, rematch_code, " +
-            "created_at, updated_at, version, created_by, is_public, elo_applied) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "created_at, updated_at, version, created_by, is_public, elo_applied, is_matchmaking) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )
         .bind(
           row.code, row.white_id, row.black_id, row.white_name, row.black_name, row.fen, row.moves,
           row.turn, row.status, row.result, row.reason, row.draw_offer_by, row.time_minutes,
           row.white_ms, row.black_ms, row.last_move_at, row.rematch_code, row.created_at,
-          row.updated_at, row.version, row.created_by, row.is_public, row.elo_applied
+          row.updated_at, row.version, row.created_by, row.is_public, row.elo_applied, row.is_matchmaking
         )
         .run();
       row.id = inserted.meta.last_row_id;
@@ -433,7 +434,7 @@ async function insertRoom(db, fields) {
 
 const DEFAULT_ROOM_DAILY_LIMIT = 20;
 const DEV_ELO = 676767; // 开发者专属 ELO（67）
-const WAITING_ROOM_TTL_MS = 10 * 60000; // 等待中的房间 10 分钟无人加入自动取消
+const WAITING_ROOM_TTL_MS = 5 * 60000; // 普通房间 5 分钟无人加入自动取消（快速匹配退出即取消）
 
 function userPermissions(user) {
   let parsed = {};
@@ -1025,7 +1026,7 @@ async function handleMatchmaking(db, request) {
   const limitErr = await checkRoomCreation(db, user);
   if (limitErr) return fail(429, limitErr);
   const side = Math.random() < 0.5 ? "white" : "black";
-  const fields = { time_minutes: timeMinutes, created_by: user.id, is_public: 1 };
+  const fields = { time_minutes: timeMinutes, created_by: user.id, is_public: 1, is_matchmaking: 1 };
   if (side === "white") { fields.white_id = user.id; fields.white_name = user.nickname; }
   else { fields.black_id = user.id; fields.black_name = user.nickname; }
   const row = await insertRoom(db, fields);

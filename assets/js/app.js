@@ -391,7 +391,18 @@
     if (open) { renderMenu(); }
   }
 
+  function cancelMatchmakingOnExit() {
+    var g = S.game;
+    if (g && g.mode === "online" && g.isMatchmaking && g.roomStatus === "waiting" && !g.spectator) {
+      var code = g.roomCode;
+      S.game = null;
+      onlineApi("/api/rooms/" + code + "/cancel", "POST", {}).catch(function () { /* 已退出，忽略 */ });
+      UI.toast("已退出快速匹配，房间取消");
+    }
+  }
+
   function go(route) {
+    if (route !== "game" && S.route === "game") { cancelMatchmakingOnExit(); }
     if (route === "game" && !S.game) { route = "setup"; }
     S.route = route;
     UI.qsa(".page").forEach(function (p) {
@@ -540,7 +551,7 @@
     var timeLabel = g.timeMinutes > 0 ? g.timeMinutes + " 分钟" : "不限时";
     var summary = g.mode === "online"
       ? "联机对战 · 房间 " + g.roomCode + " · " + timeLabel +
-        (g.roomStatus === "waiting" ? " · 等待对手加入（10 分钟无人加入自动取消）" : "")
+        (g.roomStatus === "waiting" ? " · 等待对手加入（5 分钟无人加入自动取消）" : "")
       : g.mode === "pvp"
       ? "双人对战 · " + timeLabel
       : g.mode === "endgame"
@@ -1362,7 +1373,8 @@
         : (room.white ? room.white.username : null),
       drawOfferBy: room.drawOfferBy,
       rematchCode: room.rematchCode,
-      spectator: Boolean(room.spectator)
+      spectator: Boolean(room.spectator),
+      isMatchmaking: Boolean(room.isMatchmaking)
     };
     S.game = g;
     room.moves.forEach(function (coord) {
@@ -2331,6 +2343,24 @@
     });
     go("home");
   }
+
+  window.addEventListener("beforeunload", function () {
+    var g = S.game;
+    if (g && g.mode === "online" && g.isMatchmaking && g.roomStatus === "waiting" &&
+        !g.spectator && window.Cloud && Cloud.token) {
+      try {
+        fetch(Cloud.apiBase + "/api/rooms/" + g.roomCode + "/cancel", {
+          method: "POST",
+          keepalive: true,
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + Cloud.token
+          },
+          body: "{}"
+        });
+      } catch (e) { /* ignore */ }
+    }
+  });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);

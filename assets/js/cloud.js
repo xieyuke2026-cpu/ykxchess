@@ -309,6 +309,8 @@
   window.Cloud = {
     get state() { return state; },
     get loggedIn() { return Boolean(token() && state.username); },
+    get token() { return token(); },
+    get apiBase() { return apiBase(); },
     probe: probe,
     register: register,
     login: login,
@@ -317,8 +319,7 @@
     pushNow: function () { return push(true); },
     pullNow: pull,
     setToken: function (next) {
-      token = next;
-      try { localStorage.setItem(TOKEN_KEY, token); } catch (e) { /* ignore */ }
+      lsSet(TOKEN_KEY, next);
       emit();
     },
     api: function (path, method, body) {
