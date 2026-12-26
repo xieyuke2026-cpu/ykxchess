@@ -2116,10 +2116,14 @@
   }
 
   function renderAccount() {
+    if (window.Cloud && Cloud.state && Cloud.state.available === false) {
+      Cloud.probe(true).then(function () {
+        if (S.route === "account") { renderAccount(); }
+      });
+    }
     /* 云端镜像账号但云端会话已没了（封禁/强制下线后残留）：清掉，回到登录表单 */
     var cur = Store.currentUser();
-    if (cur && cur.pass === "cloud" && window.Cloud && !Cloud.token &&
-        Cloud.state && Cloud.state.available) {
+    if (cur && cur.pass === "cloud" && window.Cloud && !Cloud.token) {
       Store.logout();
       renderAcctChip();
     }
@@ -2399,7 +2403,9 @@
           if (S.route === "account") { renderAccount(); }
           if (S.route === "online") { renderOnline(); }
           if (S.route === "home") { renderHome(); }
-          UI.toast("登录已失效（可能被封禁或强制下线），请重新登录");
+          UI.confirm("登录已失效",
+            "你的账号已被强制下线或封禁，本地登录状态已清除。重新登录即可恢复（封禁账号登录时会显示原因）。",
+            "去登录", function () { go("account"); });
         }
         /* 自动同步拉到了其他设备的更新：刷新当前页（不动进行中的对局） */
         if (state && state.pulledAt && state.pulledAt !== lastPulledAt) {
