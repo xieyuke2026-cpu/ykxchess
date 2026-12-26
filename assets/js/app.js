@@ -2380,7 +2380,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.11.0";
+      var APP_VERSION = "1.11.1";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.version && (function () {
@@ -2391,7 +2391,7 @@
           }
           return false;
         })();
-        if (newer && !updateNotified) {
+        if (newer && !updateNotified && !(state && state.maintenance)) {
           updateNotified = true;
           try {
             if (sessionStorage.getItem("ykx-reloaded-for") === state.version) { return; }
