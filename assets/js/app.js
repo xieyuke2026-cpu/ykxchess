@@ -571,6 +571,10 @@
         (g.roomStatus === "finished"
           ? '<button class="btn ghost" id="headRematchBtn">' + icon("refresh-cw") + "<span>再来一局</span></button>"
           : "") +
+        (g.roomStatus === "waiting" && !g.spectator
+          ? '<button class="btn primary" id="headAiBtn">' + icon("cpu") + "<span>先和 AI 练一局</span></button>" +
+            '<button class="btn ghost" id="headCancelBtn">取消房间</button>'
+          : "") +
         '<button class="btn ghost" id="headLobbyBtn">' + icon("arrow-left") + "<span>大厅</span></button>" +
         "</span>";
       el("headCopyCodeBtn").addEventListener("click", function () {
@@ -583,6 +587,21 @@
           onlineApi("/api/rooms/" + g.roomCode + "/rematch", "POST", {}).then(function (data) {
             if (data.ok) { enterRoom(data.room); }
             else { UI.toast(data.error || "再来一局失败"); }
+          }).catch(function () { UI.toast("连不上服务器"); });
+        });
+      }
+      var aiBtn = el("headAiBtn");
+      if (aiBtn) {
+        aiBtn.addEventListener("click", function () {
+          onlineApi("/api/rooms/" + g.roomCode + "/cancel", "POST", {}).catch(function () {});
+          S.setup.mode = "pve";
+          go("setup");
+          UI.toast("已取消等待，来和 AI 练一局");
+        });
+        el("headCancelBtn").addEventListener("click", function () {
+          onlineApi("/api/rooms/" + g.roomCode + "/cancel", "POST", {}).then(function (data) {
+            if (data.ok) { UI.toast("房间已取消"); go("online"); }
+            else { UI.toast(data.error || "取消失败"); }
           }).catch(function () { UI.toast("连不上服务器"); });
         });
       }
@@ -2381,7 +2400,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.15.1";
+      var APP_VERSION = "1.16.0";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.appVersion && (function () {
