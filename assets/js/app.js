@@ -616,8 +616,10 @@
 
   function renderSetup() {
     var mode = S.setup.mode;
+    var nnueDepth = { 0: 1, 1: 2, 2: 4 };
     var diffItems = difficultyList().map(function (d) {
-      return { id: d.index, label: d.label, sub: "深度 " + d.depth };
+      var depth = (S.setup.evalEngine === "nnue" && nnueDepth[d.index]) ? nnueDepth[d.index] : d.depth;
+      return { id: d.index, label: d.label, sub: "深度 " + depth };
     });
     var html =
       '<div class="setup-title">' + (mode === "pvp" ? "双人对战" : "人机对战") + "</div>" +
@@ -3001,7 +3003,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.25.2";
+      var APP_VERSION = "1.25.3";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.appVersion && (function () {
