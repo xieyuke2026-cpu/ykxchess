@@ -421,6 +421,18 @@
     if (route === "aitest") { renderAiTest(); }
     if (route === "settings") { renderSettings(); }
     if (route === "account") { renderAccount(); }
+    var pushBtn = el("enablePushBtn");
+    if (pushBtn) {
+      pushBtn.addEventListener("click", function () {
+        pushBtn.disabled = true;
+        pushBtn.textContent = "开启中…";
+        Cloud.enablePush().then(function (res) {
+          pushBtn.disabled = false;
+          pushBtn.textContent = res.ok ? "推送已开启" : "开启推送通知";
+          UI.toast(res.ok ? "推送已开启" : res.error);
+        });
+      });
+    }
     renderAcctChip();
     window.scrollTo(0, 0);
   }
@@ -2271,6 +2283,7 @@
         '<div class="stat-card"><div class="k">得分率</div><div class="v">' + winRate + '%</div><div class="d">胜 + 半和</div></div>' +
         "</div>" +
         '<p class="dim" id="cloudStatus" style="margin-top:12px">' + esc(cloudStatusText()) + "</p>" +
+        '<p style="margin-top:10px"><button class="btn" id="enablePushBtn">开启推送通知</button></p>' +
         '<div class="btn-group" style="margin-top:10px">' +
         '<button class="btn primary" id="acctPlay">' + icon("swords") + "<span>开始对局</span></button>" +
         (window.Cloud && Cloud.loggedIn
