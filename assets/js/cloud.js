@@ -67,7 +67,22 @@
     } catch (e) { /* 隐私模式忽略 */ }
   }
 
-  function token() { return lsGet(TOKEN_KEY); }
+  function cookieGet(name) {
+    var m = document.cookie.match(new RegExp("(?:^|; )" + name + "=([^;]*)"));
+    return m ? decodeURIComponent(m[1]) : null;
+  }
+  function cookieSet(name, value) {
+    document.cookie = name + "=" + encodeURIComponent(value) +
+      "; max-age=" + 30 * 86400 + "; path=/; SameSite=Lax";
+  }
+  function token() {
+    var t = lsGet(TOKEN_KEY);
+    if (!t) {
+      t = cookieGet("ykx-chess-token");
+      if (t) { lsSet(TOKEN_KEY, t); }
+    }
+    return t;
+  }
 
   function saveMeta() {
     lsSet(META_KEY, JSON.stringify({
@@ -135,7 +150,7 @@
   }
 
   function adoptSession(data) {
-    lsSet(TOKEN_KEY, data.token);
+    lsSet(TOKEN_KEY, data.token); cookieSet("ykx-chess-token", data.token);
     state.username = data.user.username;
         state.userId = data.user.id || null;
     state.version = data.version || 0;
@@ -189,6 +204,7 @@
       if (expired) { state.sessionExpiredAt = Date.now(); }
       lsSet(TOKEN_KEY, null);
       lsSet(META_KEY, null);
+      document.cookie = "ykx-chess-token=; max-age=0; path=/; SameSite=Lax";
       state.username = null;
       state.version = 0;
       state.lastSyncAt = null;
@@ -338,7 +354,7 @@
     pushNow: function () { return push(true); },
     pullNow: pull,
     setToken: function (next) {
-      lsSet(TOKEN_KEY, next);
+      lsSet(TOKEN_KEY, next); if (next) { cookieSet("ykx-chess-token", next); }
       emit();
     },
     api: function (path, method, body) {
