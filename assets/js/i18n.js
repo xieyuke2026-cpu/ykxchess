@@ -10,6 +10,22 @@
   var ONBOARDED_KEY = "ykx-chess.onboarded";
 
   var DICT = {
+    "你是老用户，已自动完成，可直接领取": "Existing user: auto-completed, claim now",
+    "期间注册，完成任务领 7 天会员 + 头衔「早起的棋手有兵吃！」": "Register during the event and finish the tasks for 7 membership days + an exclusive title",
+    "提交至少 2 条建议，至少 1 条有效（被采纳或指出真实问题），领 7 天会员 + 头衔「社区贡献达人」。": "Submit at least 2 suggestions, at least 1 valid (adopted or pointing out a real issue), for 7 membership days + an exclusive title.",
+    "写下你的建议（10–500 字）": "Write your suggestion (10-500 characters)",
+    "建议已提交，等待审核": "Suggestion submitted, awaiting review",
+    "有效 ✓": "Valid ✓",
+    "头衔已装备": "Title equipped", "头衔已拆卸": "Title unequipped", "处理中…": "Working…",
+    "还没有头衔。参加活动，或成为会员/开发者后可在这里装备。": "No titles yet. Join events, or become a member/developer to equip titles here.",
+    "把 ykx-chess 装到主屏幕": "Install ykx-chess on your home screen",
+    "安装 ykx-chess": "Install ykx-chess",
+    "装到主屏幕，像 App 一样打开，还能收推送通知。": "Add to your home screen to open like an app and receive push notifications.",
+    "知道了": "Got it", "不用了": "No thanks", "安装": "Install",
+    "NNUE 今日剩余": "NNUE games left today",
+    "奖励已到账：": "Reward claimed: ",
+    "天会员": " membership days",
+    "领取失败": "Claim failed",
     "评估引擎": "Evaluation engine", "经典评估": "Classic eval",
     "神经网络 · 每日限额": "Neural net · daily limit",
     "NNUE 评估": "NNUE evaluation",
