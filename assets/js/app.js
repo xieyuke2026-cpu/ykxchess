@@ -366,6 +366,9 @@
     var plyAtStart = g.records.length;
     setThinking(true, "AI 思考中 · " + difficultyLabel(g.difficulty));
     renderBoardOnly();
+    var thinkStart = Date.now();
+    var minThink = [900, 1100, 1300, 600, 400][g.difficulty] || 800;
+    minThink += Math.random() * 700;
     EC.opponentMove({
       board: st.board,
       side: st.turn,
@@ -375,6 +378,9 @@
       moveHistory: g.records.map(function (r) {
         return { from: { r: r.move.fr, c: r.move.fc }, to: { r: r.move.mv.r, c: r.move.mv.c } };
       })
+    }).then(function (res) {
+      var wait = Math.max(0, minThink - (Date.now() - thinkStart));
+      return new Promise(function (resolve) { setTimeout(function () { resolve(res); }, wait); });
     }).then(function (res) {
       if (!S.game || S.game.id !== gameId) { return; }
       S.game.aiBusy = false;
@@ -2995,7 +3001,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.25.0";
+      var APP_VERSION = "1.25.1";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.appVersion && (function () {

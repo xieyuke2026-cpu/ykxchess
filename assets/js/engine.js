@@ -1592,6 +1592,13 @@ function analyzeSingleMoveFast(preBoard, postBoard, side, move, piece, cfg) { tr
     const opts = { depth: config.depth, timeMs: timeLimit, drawCtx: r.drawCtx || null,
       difficulty: r.difficulty, persona: true, blunderRate: config.blunderRate || 0,
       evalNoise: config.evalNoise || 0, pickTopN: config.pickTopN || 1 };
+    // NNUE 评估更准，低难度需额外降智才与难度标签匹配
+    if (evalMode === "nnue" && nnueW) {
+      const weaken = { 0: { depth: 1, blunderRate: 0.45, evalNoise: 250, pickTopN: 5 },
+        1: { depth: 2, blunderRate: 0.3, evalNoise: 150, pickTopN: 4 },
+        2: { depth: 4, blunderRate: 0.1, evalNoise: 60, pickTopN: 3 } }[r.difficulty];
+      if (weaken) Object.assign(opts, weaken);
+    }
     if (r.onProgress) { opts.onProgress = r.onProgress; opts.devProgress = true; }
     const res = chessAI.findBestMove(b, side, rights, ep, opts);
     return { move: res.bestMove, fromBook: false, fromEndgame: false, timeMs: timeLimit,
