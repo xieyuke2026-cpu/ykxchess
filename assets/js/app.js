@@ -25,6 +25,7 @@
     { id: "home", label: "首页", ico: "house" },
     { id: "game", label: "对局", ico: "swords" },
     { id: "online", label: "联机对战", ico: "zap" },
+    { id: "announcements", label: "公告", ico: "bell" },
     { id: "friends", label: "好友", ico: "users" },
     { id: "puzzle", label: "谜题题库", ico: "puzzle" },
     { id: "endgame", label: "残局训练", ico: "target" },
@@ -428,6 +429,7 @@
     if (route === "endgame") { renderEndgame(); }
     if (route === "puzzle") { renderPuzzles(); }
     if (route === "friends") { renderFriends(); }
+    if (route === "announcements") { renderAnnouncements(); }
     if (route === "aiinfo") { renderAiInfo(); }
     if (route === "aitest") { renderAiTest(); }
     if (route === "settings") { renderSettings(); }
@@ -1364,6 +1366,27 @@
     load();
   }
 
+  function renderAnnouncements() {
+    var panel = el("announcePanel");
+    if (!panel) { return; }
+    panel.innerHTML = '<p class="dim">加载中…</p>';
+    var kinds = { version: "版本更新", maintenance: "维护通知", activity: "活动通知" };
+    Cloud.api("/api/announcements").then(function (d) {
+      if (!d.ok || !(d.announcements || []).length) {
+        panel.innerHTML = '<p class="dim">暂无公告。</p>';
+        return;
+      }
+      panel.innerHTML = d.announcements.map(function (a) {
+        return '<div style="padding:10px 0;border-bottom:1px solid rgba(148,163,184,.2)">' +
+          '<span class="badge">' + (kinds[a.kind] || "公告") + '</span> ' +
+          '<strong>' + esc(a.title) + '</strong> ' +
+          '<span class="dim">' + new Date(a.createdAt).toLocaleDateString() + '</span>' +
+          (a.body ? '<p class="dim" style="margin:6px 0 0">' + esc(a.body) + '</p>' : "") +
+          '</div>';
+      }).join("");
+    }).catch(function () { panel.innerHTML = '<p class="dim">加载失败。</p>'; });
+  }
+
   function renderFriends() {
     var panel = el(S.route === "friends" ? "friendsPagePanel" : "friendsPanel");
     if (!panel) { return; }
@@ -1828,10 +1851,29 @@
       lobby.innerHTML = UI.panelTitle("公开大厅", "users") + '<p class="dim">加载失败。</p>';
       hydrate();
     });
-    board.innerHTML = UI.panelTitle("联机排行榜", "trophy") + '<p class="dim">加载中…</p>';
-    onlineApi("/api/leaderboard", "GET").then(function (data) {
+    board.innerHTML = UI.panelTitle("联机排行榜", "trophy") +
+      '<div style="display:flex;gap:8px;margin:8px 0">' +
+      '<button class="btn" data-lb="all">总榜</button>' +
+      '<button class="btn ghost" data-lb="day">日榜</button>' +
+      '<button class="btn ghost" data-lb="week">周榜</button></div>' +
+      '<div id="lbBody"><p class="dim">加载中…</p></div>';
+    UI.qsa("[data-lb]", board).forEach(function (b) {
+      b.addEventListener("click", function () {
+        UI.qsa("[data-lb]", board).forEach(function (x) { x.className = "btn ghost"; });
+        b.className = "btn";
+        loadLeaderboard(b.getAttribute("data-lb"));
+      });
+    });
+    loadLeaderboard("all");
+  }
+
+  function loadLeaderboard(period) {
+    var board = el("lbBody");
+    if (!board) { return; }
+    var path = period === "all" ? "/api/leaderboard" : "/api/leaderboard?period=" + period;
+    onlineApi(path, "GET").then(function (data) {
       if (!data.ok) { board.innerHTML = ""; return; }
-      var html = UI.panelTitle("联机排行榜", "trophy");
+      var html = "";
       if (data.me) {
         html += '<p class="dim">我的联机 ELO ' + data.me.elo +
           (data.me.rank ? " · 全服第 " + data.me.rank + " 名 / 共 " + data.me.totalRanked + " 人" : " · 还没下过联机局") +
@@ -1843,8 +1885,12 @@
         html += data.leaders.map(function (r) {
           return '<div class="lb-row"><span class="lb-rank">' + r.rank + '</span>' +
             '<span class="lb-name">' + esc(r.nickname) + badgeHtml(r.role, r.member) + ' <span class="dim">#' + r.id + "</span></span>" +
-            "<span><strong>" + r.elo + "</strong></span>" +
-            '<span class="dim">' + r.wins + "胜 " + r.draws + "和 " + r.losses + "负</span>" +
+            "<span><strong>" + r.elo + "</strong>" +
+            (r.gain !== undefined ? ' <span class="dim">' + (r.gain >= 0 ? "+" : "") + r.gain + "</span>" : "") +
+            "</span>" +
+            '<span class="dim">' + (r.wins !== undefined
+              ? r.wins + "胜 " + r.draws + "和 " + r.losses + "负"
+              : r.games + " 局") + "</span>" +
             '<button class="btn ghost" data-report="' + r.id + '" data-name="' + esc(r.nickname) + '">举报</button></div>';
         }).join("");
       }
@@ -2672,7 +2718,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.21.0";
+      var APP_VERSION = "1.22.0";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.appVersion && (function () {

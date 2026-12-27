@@ -1084,6 +1084,11 @@ async function applyRoomElo(db, row) {
     "UPDATE users SET elo = ?, online_games = online_games + 1, " +
     "online_wins = online_wins + ?, online_draws = online_draws + ?, online_losses = online_losses + ? WHERE id = ?"
   ).bind((black.elo || 1200) + deltaB, scoreW === 0 ? 1 : 0, scoreW === 0.5 ? 1 : 0, scoreW === 1 ? 1 : 0, black.id).run();
+  try {
+    await db.prepare("INSERT INTO elo_history (user_id, elo, created_at) VALUES (?, ?, ?), (?, ?, ?)")
+      .bind(white.id, (white.elo || 1200) + deltaW, Date.now(),
+            black.id, (black.elo || 1200) + deltaB, Date.now()).run();
+  } catch (e) { /* 历史记录失败不阻塞结算 */ }
 }
 
 async function finishRoom(db, row) {
@@ -1093,6 +1098,28 @@ async function finishRoom(db, row) {
 
 async function handleLeaderboard(db, request) {
   const user = await authUser(db, request);
+  const period = new URL(request.url).searchParams.get("period");
+  if (period === "day" || period === "week") {
+    const since = period === "day" ? startOfTodayBeijing(Date.now())
+      : Date.now() - 7 * 86400000;
+    const rows = await db.prepare(
+      "SELECT u.id, u.uid, u.username, u.nickname, u.role, u.member, u.elo, " +
+      "(SELECT elo FROM elo_history h WHERE h.user_id = u.id AND h.created_at < ? " +
+      " ORDER BY h.created_at DESC LIMIT 1) AS elo_before, " +
+      "(SELECT COUNT(*) FROM elo_history h WHERE h.user_id = u.id AND h.created_at >= ?) AS games_period " +
+      "FROM users u WHERE u.banned = 0 AND EXISTS " +
+      "(SELECT 1 FROM elo_history h WHERE h.user_id = u.id AND h.created_at >= ?) LIMIT 50"
+    ).bind(since, since, since).all();
+    const leaders = (rows.results || []).map((r) => ({
+      id: r.id, uid: r.uid || "", username: r.username, nickname: r.nickname,
+      role: r.role || "user", member: Boolean(r.member),
+      elo: r.role === "developer" ? DEV_ELO : (r.elo || 1200),
+      gain: (r.elo || 1200) - (r.elo_before == null ? 1200 : r.elo_before),
+      games: r.games_period || 0,
+    })).sort((a, b) => b.gain - a.gain)
+      .map((r, i) => ({ rank: i + 1, ...r }));
+    return json({ ok: true, leaders, period });
+  }
   const rows = await db
     .prepare(
       "SELECT id, uid, username, nickname, role, member, elo, online_games, online_wins, online_draws, online_losses " +
@@ -1760,7 +1787,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.21.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.22.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
@@ -1793,6 +1820,31 @@ export async function onRequest(context) {
     if (path === "/api/rooms/lobby" && request.method === "GET") return await handleLobby(env.DB, request);
     if (path === "/api/matchmaking" && request.method === "POST") return await handleMatchmaking(env.DB, request);
     if (path === "/api/leaderboard" && request.method === "GET") return await handleLeaderboard(env.DB, request);
+    if (path === "/api/announcements" && request.method === "GET") {
+      const rows = await env.DB.prepare(
+        "SELECT id, kind, title, body, created_at FROM announcements ORDER BY created_at DESC LIMIT 30"
+      ).all();
+      return json({ ok: true, announcements: (rows.results || []).map((r) => ({
+        id: r.id, kind: r.kind, title: r.title, body: r.body, createdAt: r.created_at })) });
+    }
+    if (path === "/api/admin/announcements" && request.method === "POST") {
+      const { user, error } = await adminUser(env.DB, request);
+      if (error) return error;
+      const body = (await readJson(request)) || {};
+      if (body.action === "delete") {
+        await env.DB.prepare("DELETE FROM announcements WHERE id = ?").bind(Number(body.id)).run();
+        await adminLog(env.DB, user.username, "删除公告", "announcement#" + body.id, "");
+        return json({ ok: true });
+      }
+      const kind = ["version", "maintenance", "activity"].includes(body.kind) ? body.kind : "activity";
+      const title = String(body.title || "").trim().slice(0, 100);
+      if (!title) return fail(400, "公告标题不能为空");
+      await env.DB.prepare(
+        "INSERT INTO announcements (kind, title, body, created_at) VALUES (?, ?, ?, ?)"
+      ).bind(kind, title, String(body.body || "").slice(0, 1000), Date.now()).run();
+      await adminLog(env.DB, user.username, "发布公告", kind, title);
+      return json({ ok: true });
+    }
     if (path === "/api/friends") return await handleFriends(env.DB, request);
     if (path === "/api/users/search" && request.method === "GET") {
       const user = await authUser(env.DB, request);
