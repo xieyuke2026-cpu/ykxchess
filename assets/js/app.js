@@ -452,6 +452,31 @@
 
   /* ================= 渲染：首页 ================= */
 
+
+  var deferredInstall = null;
+  window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); deferredInstall = e; if (S.route === "home") renderInstallHint(); });
+  function renderInstallHint() {
+    var box = el("installHint"); if (!box) return;
+    var standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+    if (standalone || localStorage.getItem("ykx-chess.installHintDismissed")) { box.innerHTML = ""; return; }
+    var ua = navigator.userAgent || "";
+    var isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    var html = "";
+    if (deferredInstall) {
+      html = '<div class="install-hint"><div><b>安装 ykx-chess</b><p>装到主屏幕，像 App 一样打开，还能收推送通知。</p></div>' +
+        '<button class="btn primary" id="installBtn">安装</button><button class="btn ghost" id="installDismiss">不用了</button></div>';
+    } else if (isIOS) {
+      html = '<div class="install-hint"><div><b>把 ykx-chess 装到主屏幕</b>' +
+        '<p>iPhone / iPad 没有安装按钮，这样装：用 <b>Safari</b> 打开本页 → 点底部<b>分享按钮</b>（方框加箭头）→ 下滑选<b>「添加到主屏幕」</b>→ 点「添加」。装好后像 App 一样打开，还能开启推送通知。</p></div>' +
+        '<button class="btn ghost" id="installDismiss">知道了</button></div>';
+    }
+    box.innerHTML = html;
+    var ib = el("installBtn");
+    if (ib) ib.addEventListener("click", function () { deferredInstall.prompt(); });
+    var db = el("installDismiss");
+    if (db) db.addEventListener("click", function () { localStorage.setItem("ykx-chess.installHintDismissed", "1"); box.innerHTML = ""; });
+  }
+
   function renderHome() {
     var user = Store.currentUser();
     var lib = Store.gameLib;
@@ -462,6 +487,7 @@
       '<div class="badges"><span class="badge green">引擎 Worker</span>' +
       '<span class="badge blue">开局库</span><span class="badge accent">残局知识</span>' +
       '<span class="badge purple">FEN / PGN</span></div></div>';
+    renderInstallHint();
     var cards = [
       { route: "game", mode: "pve", ico: "cpu", title: "人机对战", tag: difficultyLabel(settings().difficulty), desc: "五档难度 AI，开局库与残局知识加持。" },
       { route: "game", mode: "pvp", ico: "users", title: "双人对战", tag: "同屏", desc: "两个人轮流在同一块棋盘上走子。" },
@@ -2718,7 +2744,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.22.0";
+      var APP_VERSION = "1.23.0";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.appVersion && (function () {
