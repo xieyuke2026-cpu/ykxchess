@@ -2381,11 +2381,11 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.15.0";
+      var APP_VERSION = "1.15.1";
       var updateNotified = false;
       Cloud.onChange(function (state) {
-        var newer = state && state.version && (function () {
-          var a = String(state.version).split(".").map(Number);
+        var newer = state && state.appVersion && (function () {
+          var a = String(state.appVersion).split(".").map(Number);
           var b = APP_VERSION.split(".").map(Number);
           for (var i = 0; i < 3; i++) {
             if ((a[i] || 0) !== (b[i] || 0)) { return (a[i] || 0) > (b[i] || 0); }
@@ -2395,14 +2395,14 @@
         if (newer && !updateNotified && !(state && state.maintenance)) {
           updateNotified = true;
           try {
-            if (sessionStorage.getItem("ykx-reloaded-for") === state.version) { return; }
-            sessionStorage.setItem("ykx-reloaded-for", state.version);
+            if (sessionStorage.getItem("ykx-reloaded-for") === state.appVersion) { return; }
+            sessionStorage.setItem("ykx-reloaded-for", state.appVersion);
           } catch (e) { /* ignore */ }
           var inGame = S.route === "game" && S.game && !S.game.result;
           if (inGame) {
-            UI.toast("新版本 v" + state.version + " 已发布，本局结束后刷新页面更新");
+            UI.toast("新版本 v" + state.appVersion + " 已发布，本局结束后刷新页面更新");
           } else {
-            UI.toast("发现新版本 v" + state.version + "，正在自动刷新…");
+            UI.toast("发现新版本 v" + state.appVersion + "，正在自动刷新…");
             setTimeout(function () { location.reload(); }, 1200);
           }
         }

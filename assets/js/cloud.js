@@ -35,7 +35,7 @@
     sessionExpiredAt: null,
     maintenance: false,
     maintenanceMessage: "",
-    version: null,
+    appVersion: null,
     maintenanceSchedule: null,
     userId: null
   };
@@ -122,7 +122,7 @@
         state.available = Boolean(data.ok && data.db);
         state.maintenance = Boolean(data.maintenance);
         state.maintenanceMessage = data.maintenanceMessage || "";
-        if (data.version) { state.version = data.version; }
+        if (data.version) { state.appVersion = data.version; }
         state.maintenanceSchedule = data.maintenanceSchedule || null;
         emit();
         return state.available;
