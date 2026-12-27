@@ -2395,8 +2395,11 @@
       var nickname = el("authNick").value;
       var btn = el("authSubmit");
       btn.disabled = true;
+      var btnText = btn.textContent;
+      btn.textContent = mode === "login" ? "登录中…" : "注册中…";
       var finish = function (res) {
         btn.disabled = false;
+        btn.textContent = btnText;
         if (!res.ok) {
           el("authMsg").innerHTML = '<div class="form-msg err">' + esc(res.error) + "</div>";
           return;
