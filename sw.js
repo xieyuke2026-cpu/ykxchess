@@ -1,5 +1,5 @@
-// ykx-chess service worker: cache-first for static assets, network for API
-const CACHE = "ykx-chess-v2";
+// cache-first for static assets (instant open), network for API
+const CACHE = "ykx-chess-v3";
 const CORE = [".", "index.html", "assets/css/app.css", "manifest.webmanifest",
   "assets/icons/icon-192.png", "assets/icons/icon-512.png"];
 self.addEventListener("install", (e) => {
@@ -14,10 +14,13 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.pathname.startsWith("/api/")) return;
   e.respondWith(
-    fetch(e.request).then((res) => {
-      const copy = res.clone();
-      caches.open(CACHE).then((c) => c.put(e.request, copy));
-      return res;
-    }).catch(() => caches.match(e.request))
+    caches.match(e.request).then((cached) => {
+      const network = fetch(e.request).then((res) => {
+        const copy = res.clone();
+        caches.open(CACHE).then((c) => c.put(e.request, copy));
+        return res;
+      }).catch(() => cached);
+      return cached || network;
+    })
   );
 });
