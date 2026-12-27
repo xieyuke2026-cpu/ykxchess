@@ -920,7 +920,7 @@ async function handleAdminSetRole(db, request, id) {
 }
 
 async function handleAdminResetPassword(db, request, id) {
-  const { error } = await adminUser(db, request);
+  const { user, error } = await adminUser(db, request);
   if (error) return error;
   const body = (await readJson(request)) || {};
   const pwErr = validatePassword(body.password);
@@ -932,6 +932,7 @@ async function handleAdminResetPassword(db, request, id) {
     .bind(salt, hash, PBKDF2_ITERATIONS, Number(id))
     .run();
   await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(Number(id)).run();
+  await adminLog(db, user.username, "重置密码", "user#" + id, "");
   return json({ ok: true });
 }
 
@@ -951,6 +952,8 @@ async function handleAdminDeleteUser(db, request, id) {
     await db.prepare("DELETE FROM login_guard WHERE username_lower = ?").bind(target.username_lower).run();
   }
   await db.prepare("DELETE FROM users WHERE id = ?").bind(Number(id)).run();
+  await adminLog(db, user.username, "删除用户", "user#" + id,
+    target ? target.username_lower : "");
   return json({ ok: true });
 }
 
@@ -982,7 +985,7 @@ async function handleAdminBan(db, request, id) {
 }
 
 async function handleAdminPermissions(db, request, id) {
-  const { error } = await adminUser(db, request);
+  const { user, error } = await adminUser(db, request);
   if (error) return error;
   const body = (await readJson(request)) || {};
   const permissions = JSON.stringify({
@@ -1001,6 +1004,8 @@ async function handleAdminPermissions(db, request, id) {
     .prepare("UPDATE users SET permissions = ?, room_daily_limit = ? WHERE id = ?")
     .bind(permissions, limit, Number(id))
     .run();
+  await adminLog(db, user.username, "设置权限", "user#" + id,
+    permissions + " 每日建房 " + (limit === null ? "默认" : limit));
   return json({ ok: true });
 }
 
@@ -1015,7 +1020,7 @@ async function handleAdminForceLogout(db, request, id) {
 }
 
 async function handleAdminUnlock(db, request, id) {
-  const { error } = await adminUser(db, request);
+  const { user, error } = await adminUser(db, request);
   if (error) return error;
   const target = await db
     .prepare("SELECT username_lower FROM users WHERE id = ?")
@@ -1024,6 +1029,7 @@ async function handleAdminUnlock(db, request, id) {
   if (target) {
     await db.prepare("DELETE FROM login_guard WHERE username_lower = ?").bind(target.username_lower).run();
   }
+  await adminLog(db, user.username, "解锁登录", "user#" + id, "");
   return json({ ok: true });
 }
 
@@ -1040,13 +1046,14 @@ async function handleAdminRooms(db, request) {
 }
 
 async function handleAdminDeleteRoom(db, request, id) {
-  const { error } = await adminUser(db, request);
+  const { user, error } = await adminUser(db, request);
   if (error) return error;
   const room = await db.prepare("SELECT code FROM rooms WHERE id = ?").bind(Number(id)).first();
   if (room) {
     await db.prepare("DELETE FROM messages WHERE room_code = ?").bind(room.code).run();
   }
   await db.prepare("DELETE FROM rooms WHERE id = ?").bind(Number(id)).run();
+  await adminLog(db, user.username, "删除房间", room ? room.code : "room#" + id, "");
   return json({ ok: true });
 }
 
@@ -1173,9 +1180,11 @@ async function handleAdminMember(db, request, id) {
   } else if (action === "reject") {
     await db.prepare("UPDATE users SET member_application = 'rejected' WHERE id = ?").bind(Number(id)).run();
     await notify(db, id, "member", "会员申请未通过", "继续提升 ELO 后可再次申请");
+    await adminLog(db, user.username, "拒绝会员申请", "user#" + id, "");
   } else if (action === "remove") {
     await db.prepare("UPDATE users SET member = 0, member_until = NULL, member_application = NULL WHERE id = ?").bind(Number(id)).run();
     await notify(db, id, "member", "会员已被取消", "");
+    await adminLog(db, user.username, "取消会员", "user#" + id, "");
   } else {
     return fail(400, "未知操作");
   }
@@ -1383,9 +1392,10 @@ async function handleAdminMessages(db, request) {
 }
 
 async function handleAdminDeleteMessage(db, request, id) {
-  const { error } = await adminUser(db, request);
+  const { user, error } = await adminUser(db, request);
   if (error) return error;
   await db.prepare("UPDATE messages SET deleted = 1 WHERE id = ?").bind(Number(id)).run();
+  await adminLog(db, user.username, "删除聊天", "message#" + id, "");
   return json({ ok: true });
 }
 
@@ -1674,7 +1684,7 @@ async function handleAdminReports(db, request) {
 }
 
 async function handleAdminCleanup(db, request) {
-  const { error } = await adminUser(db, request);
+  const { user, error } = await adminUser(db, request);
   if (error) return error;
   const body = (await readJson(request)) || {};
   const now = Date.now();
@@ -1698,6 +1708,7 @@ async function handleAdminCleanup(db, request) {
   } else {
     return fail(400, "未知清理目标");
   }
+  await adminLog(db, user.username, "数据清理", body.target, "删除 " + deleted + " 条");
   return json({ ok: true, deleted });
 }
 
