@@ -523,8 +523,102 @@ function clone(b) { return b.map(row => row.slice()); }
     for (const [dr, dc] of [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]]) { let nr = r + dr, nc = c + dc; while (nr >= 0 && nr < 8 && nc >= 0 && nc < 8) { if (b[nr][nc]) { if (b[nr][nc] === queenChar) return "Q"; break; }
         nr += dr; nc += dc; } }
     return null; }
-  function evaluate(b, sideToMove) { return evaluateDetailed(b, sideToMove).total; }
-  function evalUltraFast(b, sideToMove) { let whiteMat = 0, blackMat = 0; let whitePos = 0, blackPos = 0; let wKingPos = null, bKingPos = null; let wPawnCount = 0, bPawnCount = 0; const phase = calcPhase(b); const stm = sideToMove || turn;
+  /* ================= NNUE 评估（自研训练，int8 量化权重） =================
+     768（行棋方视角棋子-格特征）→ 512 → 64 → 32 → 1，ClippedReLU。
+     权重文件 assets/nnue-weights.bin 由训练侧 quantize.py 生成，格式：
+     W1 int8[768*512]、W2 int8[512*64]、W3 int8[64*32]、W4 int8[32]，
+     其后 float32 LE：s1[512] b1[512] s2[64] b2[64] s3[32] b3[32] s4 b4 scale
+     （逐输出通道对称量化）。默认 PeSTO；setEvalMode("nnue") 后
+     evaluate()/evalUltraFast() 改用 NNUE（白方视角 cp，与 PeSTO 一致）。 */
+  let nnueW = null;        // { q1,q2,q3,q4, s1,b1,s2,b2,s3,b3,s4,b4,scale }
+  let evalMode = "pesto";  // "pesto" | "nnue"
+  const NNUE_TYPE = { P: 0, N: 1, B: 2, R: 3, Q: 4, K: 5 };
+  const nnueAcc = new Int32Array(512);
+  const nnueH1 = new Float32Array(512);
+  const nnueH2 = new Float32Array(64);
+  const nnueH3 = new Float32Array(32);
+  function setNNUEWeights(buf) {
+    const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    const qBytes = 768 * 512 + 512 * 64 + 64 * 32 + 32;
+    const fCount = 512 + 512 + 64 + 64 + 32 + 32 + 3;
+    if (u8.byteLength < qBytes + fCount * 4) { return false; }
+    const q = new Int8Array(u8.buffer, u8.byteOffset, qBytes);
+    const f = new Float32Array(u8.buffer.slice(u8.byteOffset + qBytes, u8.byteOffset + qBytes + fCount * 4));
+    let o = 0;
+    const take = (n) => { const v = f.subarray(o, o + n); o += n; return v; };
+    const s1 = take(512), b1 = take(512), s2 = take(64), b2 = take(64);
+    const s3 = take(32), b3 = take(32);
+    /* 稠密层加载时反量化为 Float32，推理免逐元素乘 scale */
+    const dequant = (qq, rows, cols, scales) => {
+      const out = new Float32Array(rows * cols);
+      for (let i = 0; i < rows; i++) {
+        const base = i * cols;
+        for (let j = 0; j < cols; j++) out[base + j] = qq[base + j] * scales[j];
+      }
+      return out;
+    };
+    nnueW = {
+      q1: q.subarray(0, 768 * 512),
+      w2: dequant(q.subarray(768 * 512, 768 * 512 + 512 * 64), 512, 64, s2),
+      w3: dequant(q.subarray(768 * 512 + 512 * 64, 768 * 512 + 512 * 64 + 64 * 32), 64, 32, s3),
+      w4: dequant(q.subarray(qBytes - 32, qBytes), 32, 1, [f[o]]),
+      s1: s1, b1: b1, b2: b2, b3: b3, b4: f[o + 1], scale: f[o + 2]
+    };
+    return true;
+  }
+  function setEvalMode(mode) {
+    evalMode = (mode === "nnue" && nnueW) ? "nnue" : "pesto";
+    return evalMode;
+  }
+  function nnueEvaluate(b, sideToMove) {
+    const W = nnueW;
+    const stmWhite = sideToMove !== "black";
+    nnueAcc.fill(0);
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const p = b[r][c];
+        if (!p) continue;
+        const t = NNUE_TYPE[p.toUpperCase()];
+        const own = (p === p.toUpperCase()) === stmWhite;
+        const psq = stmWhite ? (7 - r) * 8 + c : r * 8 + c;
+        const base = ((own ? 0 : 384) + t * 64 + psq) * 512;
+        for (let j = 0; j < 512; j++) nnueAcc[j] += W.q1[base + j];
+      }
+    }
+    for (let j = 0; j < 512; j++) {
+      const v = nnueAcc[j] * W.s1[j] + W.b1[j];
+      nnueH1[j] = v < 0 ? 0 : v > 1 ? 1 : v;
+    }
+    for (let j = 0; j < 64; j++) nnueH2[j] = W.b2[j];
+    for (let i = 0; i < 512; i++) {
+      const v = nnueH1[i];
+      if (v === 0) continue;
+      const base = i * 64;
+      for (let j = 0; j < 64; j++) nnueH2[j] += v * W.w2[base + j];
+    }
+    for (let j = 0; j < 64; j++) { const v = nnueH2[j]; nnueH2[j] = v < 0 ? 0 : v > 1 ? 1 : v; }
+    for (let j = 0; j < 32; j++) nnueH3[j] = W.b3[j];
+    for (let i = 0; i < 64; i++) {
+      const v = nnueH2[i];
+      if (v === 0) continue;
+      const base = i * 32;
+      for (let j = 0; j < 32; j++) nnueH3[j] += v * W.w3[base + j];
+    }
+    let out = W.b4;
+    for (let i = 0; i < 32; i++) {
+      const v = nnueH3[i];
+      out += (v < 0 ? 0 : v > 1 ? 1 : v) * W.w4[i];
+    }
+    const cpStm = out * 400 * W.scale;
+    return stmWhite ? cpStm : -cpStm;
+  }
+  function evaluate(b, sideToMove) {
+    if (evalMode === "nnue" && nnueW) { return nnueEvaluate(b, sideToMove || turn); }
+    return evaluateDetailed(b, sideToMove).total;
+  }
+  function evalUltraFast(b, sideToMove) {
+    if (evalMode === "nnue" && nnueW) { return nnueEvaluate(b, sideToMove || turn); }
+    let whiteMat = 0, blackMat = 0; let whitePos = 0, blackPos = 0; let wKingPos = null, bKingPos = null; let wPawnCount = 0, bPawnCount = 0; const phase = calcPhase(b); const stm = sideToMove || turn;
     for (let r = 0; r < 8; r++) { for (let c = 0; c < 8; c++) { const p = b[r][c]; if (!p) continue; const t = p.toUpperCase(); const posV = posValue(p, r, c, false, phase); const pVal = pieceValueAtPhase(t, phase); if (isWhite(p)) {
           whiteMat += pVal; whitePos += posV; if (t === "K") wKingPos = { r, c }; if (t === "P") wPawnCount++; } else { blackMat += pVal; blackPos += posV; if (t === "K") bKingPos = { r, c }; if (t === "P") bPawnCount++; } } }
     let kingSafety = 0; if (wKingPos && phase < 3) { const kr = wKingPos.r, kc = wKingPos.c; let pawnShield = 0; for (const dc of [-1, 0, 1]) { const pr = kr - 1, pc = kc + dc;
@@ -1790,6 +1884,10 @@ function analyzeSingleMoveFast(preBoard, postBoard, side, move, piece, cfg) { tr
     genAllLegalMoves: genAllLegalMoves, makeMoveInPlace: makeMoveInPlace,
     unmakeMoveInPlace: unmakeMoveInPlace, updateCastle: updateCastleSafe,
     quickInCheck: quickInCheck, evaluate: evaluate, evaluateDetailed: evaluateDetailed,
+    setNNUEWeights: setNNUEWeights, setEvalMode: setEvalMode,
+    getEvalMode: function () { return evalMode; },
+    nnueReady: function () { return Boolean(nnueW); },
+    nnueEvaluate: function (b, sideToMove) { return nnueW ? nnueEvaluate(b, sideToMove || turn) : null; },
     chessAI: chessAI,
     initialState: initialState, legalMoves: legalMoves, moveByCoord: moveByCoord,
     applyMove: applyMove, perft: perft, perftFromInitial: perftFromInitial,

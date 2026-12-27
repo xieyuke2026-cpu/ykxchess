@@ -7,9 +7,10 @@
 
 **在线游玩：** https://ykx-chess.pages.dev/（云端账号版；镜像 https://xieyuke2026-cpu.github.io/ykxchess/ ，部署说明见 [DEPLOY.md](DEPLOY.md)）
 
-> A dependency-free, browser-based chess app with a hand-written engine:
-> play vs AI (5 levels) or a friend, train basic endgames, review games with
-> engine analysis, and import/export FEN & PGN. Everything runs locally.
+> A dependency-free, browser-based chess app with a hand-written engine and
+> a self-trained NNUE evaluation: play vs AI (5 levels) or a friend, train
+> basic endgames, review games with engine analysis, and import/export
+> FEN & PGN. Everything runs locally.
 
 ## 功能
 
@@ -24,6 +25,7 @@
 - **通知中心**：封禁/禁言/会员变动等站内通知 + Web Push 推送，维护模式与定时维护（前端自动提示）
 - **残局训练**：单后对单王（KQK）、单车对单王（KRK）、双象对单王（KBBK），引擎以最优走法应招
 - **自研引擎**：Negamax + Alpha-Beta 剪枝、迭代加深、换位表、空着裁剪、LMR、杀手/历史启发、PeSTO 风格评估、开局库、残局知识，运行在 Web Worker 里不阻塞界面。算法细节见 [docs/ai-algorithm.md](docs/ai-algorithm.md)
+- **NNUE 评估**：自研训练的神经网络评估（768→512→64→32→1，int8 量化权重约 0.4MB，选用时才下载），对局设置里可与 PeSTO 经典评估切换；登录后可用，普通用户每日 2 局、会员每日 5 局
 - **局面面板**：实时评估条与五维度评分（子力 / 位置 / 兵结构 / 王安全 / 主动权）、开局识别
 - **复盘**：逐步回看任意一步，引擎逐着评分并分类（好着 / 错着 / 漏着等）
 - **AI 测试台**：FEN 装载、自定义深度/时限搜索、perft 自测、引擎自我对弈、对局库

@@ -158,3 +158,4 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 -- users.show_online INTEGER DEFAULT 1; dms(id,from_id,to_id,body,is_read,created_at)
 -- users.member_until INTEGER (null = permanent member)
 -- announcements(id,kind,title,body,created_at); elo_history(id,user_id,elo,created_at)
+-- nnue_usage(user_id,day,count) UNIQUE(user_id,day): NNUE daily quota (Beijing day)

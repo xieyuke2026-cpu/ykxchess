@@ -10,6 +10,16 @@
   var ONBOARDED_KEY = "ykx-chess.onboarded";
 
   var DICT = {
+    "评估引擎": "Evaluation engine", "经典评估": "Classic eval",
+    "神经网络 · 每日限额": "Neural net · daily limit",
+    "NNUE 评估": "NNUE evaluation",
+    "NNUE 评估需要登录后使用（普通用户每日 2 局，会员每日 5 局）": "Sign in to use NNUE evaluation (2 games/day, members 5/day)",
+    "PeSTO 为经典评估，不限局数；NNUE 为自研神经网络评估，登录后可用。": "PeSTO is the classic evaluation with no limit; NNUE is our self-trained neural-network evaluation, available after sign-in.",
+    "NNUE 今日额度加载中…": "Loading today's NNUE quota…",
+    "加载 NNUE…": "Loading NNUE…",
+    "NNUE 加载失败，请检查网络后重试": "Failed to load NNUE, check your connection and retry",
+    "NNUE 额度不足": "NNUE quota exhausted",
+    "NNUE 今日不限局数（开发者）": "NNUE unlimited today (developer)",
     "活动": "Events", "限时活动": "Limited-time events", "领会员": "Win membership",
     "早鸟活动与社区意见收集，领会员天数和专属头衔。": "Early-bird and community events: earn membership days and exclusive titles.",
     "限时活动：领会员天数和专属头衔。": "Limited-time events: earn membership days and exclusive titles.",

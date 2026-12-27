@@ -15,6 +15,7 @@ function fakeDb() {
   const ipEvents = [];
   const roomCreations = new Map();
   const settings = new Map();
+  const nnueUsage = new Map();
   let nextNotifId = 1;
   let nextMsgId = 1;
   let nextId = 1;
@@ -81,6 +82,10 @@ function fakeDb() {
         if (sql.includes("COUNT(*) AS n FROM ip_events")) {
           return { n: ipEvents.filter((e) => e.ip === args[0] && e.action === args[1] && e.created_at >= args[2]).length };
         }
+        if (sql.includes("FROM nnue_usage")) {
+          const n = nnueUsage.get(args[0] + ":" + args[1]);
+          return n == null ? null : { count: n };
+        }
         if (sql.includes("FROM settings")) {
           const v = settings.get("maintenance");
           return v == null ? null : { value: v };
@@ -112,6 +117,18 @@ function fakeDb() {
         throw new Error("unexpected first(): " + sql);
       },
       async run() {
+        if (sql.startsWith("INSERT OR IGNORE INTO nnue_usage")) {
+          const key = args[0] + ":" + args[1];
+          if (!nnueUsage.has(key)) nnueUsage.set(key, 0);
+          return { meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE nnue_usage SET count = count + 1")) {
+          const key = args[0] + ":" + args[1];
+          const cur = nnueUsage.get(key) || 0;
+          if (args.length > 2 && cur >= args[2]) return { meta: { changes: 0 } };
+          nnueUsage.set(key, cur + 1);
+          return { meta: { changes: 1 } };
+        }
         if (sql.startsWith("INSERT INTO settings")) {
           settings.set("maintenance", args[0]);
           return { meta: {} };
@@ -588,4 +605,29 @@ test("maintenance mode blocks users and members, developer exempt", async () => 
   assert.equal(off.body.maintenance, false);
   const okRoom = await call(db, "POST", "/api/rooms", { side: "white" }, user.body.token);
   assert.equal(okRoom.status, 200);
+});
+
+test("nnue quota: normal 2/day, member 5/day, developer unlimited", async () => {
+  const db = fakeDb();
+  const anon = await call(db, "GET", "/api/nnue/quota");
+  assert.equal(anon.status, 401);
+  const user = await call(db, "POST", "/api/auth/register", { username: "nnue-a", password: "secret1" });
+  const q0 = await call(db, "GET", "/api/nnue/quota", undefined, user.body.token);
+  assert.deepEqual([q0.body.limit, q0.body.used, q0.body.remaining], [2, 0, 2]);
+  assert.equal((await call(db, "POST", "/api/nnue/use", {}, user.body.token)).body.remaining, 1);
+  assert.equal((await call(db, "POST", "/api/nnue/use", {}, user.body.token)).body.remaining, 0);
+  const over = await call(db, "POST", "/api/nnue/use", {}, user.body.token);
+  assert.equal(over.status, 429);
+  assert.equal(over.body.remaining, 0);
+  db._users[0].member = 1;
+  const qm = await call(db, "GET", "/api/nnue/quota", undefined, user.body.token);
+  assert.deepEqual([qm.body.limit, qm.body.used, qm.body.remaining], [5, 2, 3]);
+  const dev = await call(db, "POST", "/api/auth/register", { username: "nnue-dev", password: "secret1" });
+  db._users[1].role = "developer";
+  for (let i = 0; i < 6; i++) {
+    const r = await call(db, "POST", "/api/nnue/use", {}, dev.body.token);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.limit, null);
+    assert.equal(r.body.remaining, null);
+  }
 });

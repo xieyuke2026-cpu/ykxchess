@@ -44,7 +44,8 @@
       mode: "pve",
       side: "white",
       difficulty: Store.settings.difficulty,
-      timeMinutes: Store.settings.timeMinutes
+      timeMinutes: Store.settings.timeMinutes,
+      evalEngine: "pesto"
     },
     aitest: { fen: INITIAL_FEN, depth: 4, timeMs: 1000, busy: false, stopSelfPlay: false },
     online: { side: "white", timeMinutes: 0, pollTimer: null, chatTimer: null, isPublic: true },
@@ -62,6 +63,63 @@
     var list = difficultyList();
     var d = list[Math.max(0, Math.min(list.length - 1, i | 0))];
     return d ? d.label : "普通";
+  }
+  /* NNUE 评估：权重懒加载（选了才下载），每日局数由后端扣额度 */
+  var nnueState = { loaded: false, loading: null, quota: null };
+  function applyEvalMode(mode) {
+    var m = mode === "nnue" ? "nnue" : "pesto";
+    if (E.setEvalMode) { E.setEvalMode(m); }
+    if (EC.call) { EC.call("setEvalMode", [m]).catch(function () {}); }
+  }
+  function ensureNNUELoaded() {
+    if (nnueState.loaded) { return Promise.resolve(true); }
+    if (nnueState.loading) { return nnueState.loading; }
+    nnueState.loading = fetch("assets/nnue-weights.bin")
+      .then(function (r) { if (!r.ok) { throw new Error("weights " + r.status); } return r.arrayBuffer(); })
+      .then(function (buf) {
+        var u8 = new Uint8Array(buf);
+        if (!E.setNNUEWeights(u8)) { throw new Error("weights invalid"); }
+        return EC.call("setNNUEWeights", [u8]).then(function (ok) {
+          if (!ok) { throw new Error("worker weights invalid"); }
+          nnueState.loaded = true;
+          return true;
+        });
+      })
+      .catch(function (err) { nnueState.loading = null; throw err; });
+    return nnueState.loading;
+  }
+  function nnueQuotaText(q) {
+    if (!q) { return ""; }
+    if (q.limit === null || q.limit === undefined) { return "NNUE 今日不限局数（开发者）"; }
+    return "NNUE 今日剩余 " + q.remaining + " / " + q.limit + " 局（普通用户每日 2 局，会员每日 5 局）";
+  }
+  function refreshNnueQuota() {
+    if (!window.Cloud || !Cloud.loggedIn) { return Promise.resolve(null); }
+    return Cloud.api("/api/nnue/quota").then(function (d) {
+      if (d && d.ok) { nnueState.quota = d; }
+      return nnueState.quota;
+    }).catch(function () { return null; });
+  }
+  /* 开始一局 NNUE 对局前：登录校验 → 加载权重 → 后端扣额度。成功 resolve(true) */
+  function claimNnueGame() {
+    if (!window.Cloud || !Cloud.loggedIn) {
+      UI.toast("NNUE 评估需要登录后使用（普通用户每日 2 局，会员每日 5 局）");
+      return Promise.resolve(false);
+    }
+    return ensureNNUELoaded().then(function () {
+      return Cloud.api("/api/nnue/use", "POST", {});
+    }).then(function (d) {
+      if (d && d.ok) {
+        nnueState.quota = d;
+        UI.toast(nnueQuotaText(d));
+        return true;
+      }
+      UI.toast((d && d.error) || "NNUE 额度不足");
+      return false;
+    }).catch(function () {
+      UI.toast("NNUE 加载失败，请检查网络后重试");
+      return false;
+    });
   }
   function coordOf(move) {
     return E.FILES[move.fc] + E.RANKS[move.fr] + E.FILES[move.mv.c] + E.RANKS[move.mv.r];
@@ -151,6 +209,7 @@
       mode: mode,
       playerSide: playerSide,
       difficulty: o.difficulty !== undefined ? o.difficulty : S.setup.difficulty,
+      evalEngine: o.evalEngine === "nnue" ? "nnue" : "pesto",
       timeMinutes: minutes,
       endgameType: o.endgameType || null,
       startFen: o.fen || null,
@@ -171,6 +230,7 @@
       timerId: null,
       startedAt: Date.now()
     };
+    applyEvalMode(S.game.evalEngine);
     Store.setSetting("difficulty", S.game.difficulty, true);
     Store.setSetting("timeMinutes", minutes, true);
     renderGame();
@@ -301,6 +361,7 @@
     var st = currentState(g);
     if (st.turn === g.playerSide) { return; }
     g.aiBusy = true;
+    applyEvalMode(g.evalEngine);
     var gameId = g.id;
     var plyAtStart = g.records.length;
     setThinking(true, "AI 思考中 · " + difficultyLabel(g.difficulty));
@@ -568,7 +629,18 @@
         '<div><div class="field-label">执子</div>' + UI.chipRow("side", [
           { id: "white", label: "执白" }, { id: "black", label: "执黑" }, { id: "random", label: "随机" }
         ], S.setup.side) + "</div>" +
-        '<div><div class="field-label">AI 难度</div>' + UI.chipRow("difficulty", diffItems, S.setup.difficulty) + "</div>";
+        '<div><div class="field-label">AI 难度</div>' + UI.chipRow("difficulty", diffItems, S.setup.difficulty) + "</div>" +
+        '<div><div class="field-label">评估引擎</div>' + UI.chipRow("evalEngine", [
+          { id: "pesto", label: "PeSTO", sub: "经典评估" },
+          { id: "nnue", label: "NNUE", sub: "神经网络 · 每日限额" }
+        ], S.setup.evalEngine) +
+        '<p class="dim" id="nnueQuotaNote" style="margin-top:6px">' +
+        (S.setup.evalEngine === "nnue"
+          ? (window.Cloud && Cloud.loggedIn
+            ? esc(nnueQuotaText(nnueState.quota) || "NNUE 今日额度加载中…")
+            : "NNUE 评估需要登录后使用（普通用户每日 2 局，会员每日 5 局）")
+          : "PeSTO 为经典评估，不限局数；NNUE 为自研神经网络评估，登录后可用。") +
+        "</p></div>";
     }
     html +=
       '<div><div class="field-label">时限</div>' + UI.chipRow("time", Store.TIME_OPTIONS, S.setup.timeMinutes) + "</div>" +
@@ -587,12 +659,33 @@
         if (name === "side") { S.setup.side = value; }
         if (name === "difficulty") { S.setup.difficulty = Number(value); }
         if (name === "time") { S.setup.timeMinutes = Number(value); }
+        if (name === "evalEngine") { S.setup.evalEngine = value; }
         renderSetup();
       });
     });
+    if (mode === "pve" && S.setup.evalEngine === "nnue" && window.Cloud && Cloud.loggedIn) {
+      refreshNnueQuota().then(function (q) {
+        var note = el("nnueQuotaNote");
+        if (note && q) { note.textContent = nnueQuotaText(q); }
+      });
+    }
     el("startGameBtn").addEventListener("click", function () {
-      newGame({ mode: S.setup.mode, side: S.setup.side, difficulty: S.setup.difficulty, timeMinutes: S.setup.timeMinutes });
-      go("game");
+      var start = function () {
+        newGame({ mode: S.setup.mode, side: S.setup.side, difficulty: S.setup.difficulty,
+          timeMinutes: S.setup.timeMinutes, evalEngine: S.setup.evalEngine });
+        go("game");
+      };
+      if (S.setup.mode === "pve" && S.setup.evalEngine === "nnue") {
+        var btn = el("startGameBtn");
+        btn.disabled = true;
+        btn.innerHTML = icon("loader") + "<span>加载 NNUE…</span>";
+        hydrate();
+        claimNnueGame().then(function (ok) {
+          if (ok) { start(); } else { renderSetup(); }
+        });
+        return;
+      }
+      start();
     });
     el("setupBackBtn").addEventListener("click", function () { go("home"); });
     hydrate();
@@ -601,14 +694,22 @@
   function restartGame() {
     var g = S.game;
     if (!g) { go("setup"); return; }
-    newGame({
-      mode: g.mode,
-      side: g.playerSide,
-      difficulty: g.difficulty,
-      timeMinutes: g.timeMinutes,
-      fen: g.startFen || undefined,
-      endgameType: g.endgameType || undefined
-    });
+    var start = function () {
+      newGame({
+        mode: g.mode,
+        side: g.playerSide,
+        difficulty: g.difficulty,
+        timeMinutes: g.timeMinutes,
+        evalEngine: g.evalEngine,
+        fen: g.startFen || undefined,
+        endgameType: g.endgameType || undefined
+      });
+    };
+    if (g.mode === "pve" && g.evalEngine === "nnue") {
+      claimNnueGame().then(function (ok) { if (ok) { start(); } });
+      return;
+    }
+    start();
   }
 
   function renderGameHead() {
@@ -623,7 +724,8 @@
       ? "双人对战 · " + timeLabel
       : g.mode === "endgame"
         ? "残局训练 · " + (g.endgameType || "")
-        : "人机对战 · " + difficultyLabel(g.difficulty) + " · 执" +
+        : "人机对战 · " + difficultyLabel(g.difficulty) +
+          (g.evalEngine === "nnue" ? " · NNUE" : "") + " · 执" +
           (g.playerSide === "white" ? "白" : "黑") + " · " + timeLabel;
     if (g.mode === "online") {
       var drawBtns = "";
@@ -1014,6 +1116,7 @@
         analyzeBtn.disabled = true;
         analyzeBtn.innerHTML = icon("loader") + "<span>分析中…</span>";
         hydrate();
+        applyEvalMode("pesto");
         EC.analyzeGame(g.states, {
           depth: Math.min(4, settings().analysisDepth),
           timeMs: Math.min(800, settings().analysisTimeMs)
@@ -1237,6 +1340,7 @@
     if (!g || g.result || g.aiBusy) { return; }
     var st = currentState(g);
     UI.toast("引擎计算提示中…");
+    applyEvalMode(g.evalEngine);
     EC.hint(st, { depth: Math.min(5, settings().analysisDepth), timeMs: Math.min(2000, settings().analysisTimeMs) })
       .then(function (res) {
         if (!res || !res.move) { UI.toast("当前局面没有可提示的走法"); return; }
@@ -2649,6 +2753,7 @@
         (window.Cloud && Cloud.loggedIn
           ? '<div id="memberBox" style="margin-top:14px"><p class="dim">会员状态加载中…</p></div>' +
             '<div id="titleBox" style="margin-top:14px"></div>' +
+            '<div id="nnueBox" style="margin-top:14px"></div>' +
             '<div style="margin-top:14px"><div class="field-label">修改密码</div>' +
             '<div class="field"><input class="input" id="oldPass" type="password" placeholder="原密码" autocomplete="current-password" /></div>' +
             '<div class="field"><input class="input" id="newPass" type="password" placeholder="新密码（至少 6 位）" autocomplete="new-password" /></div>' +
@@ -2682,6 +2787,13 @@
           }).catch(function () { UI.toast("连不上服务器"); });
         });
         renderTitleBox();
+        refreshNnueQuota().then(function (q) {
+          var box = el("nnueBox");
+          if (box && q) {
+            box.innerHTML = '<div class="field-label">NNUE 评估</div><p class="dim">' +
+              esc(nnueQuotaText(q)) + "</p>";
+          }
+        });
         onlineApi("/api/leaderboard", "GET").then(function (data) {
           var box = el("memberBox");
           if (!box || !data.ok || !data.me) { return; }
@@ -2883,7 +2995,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.24.2";
+      var APP_VERSION = "1.25.0";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.appVersion && (function () {

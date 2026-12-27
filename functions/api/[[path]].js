@@ -1809,6 +1809,7 @@ async function ensureActivitySchema(db) {
     "CREATE TABLE IF NOT EXISTS user_puzzle_done (user_id INTEGER NOT NULL, puzzle_idx INTEGER NOT NULL, UNIQUE(user_id, puzzle_idx))",
     "CREATE TABLE IF NOT EXISTS suggestions (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL)",
     "ALTER TABLE users ADD COLUMN equipped_title TEXT",
+    "CREATE TABLE IF NOT EXISTS nnue_usage (user_id INTEGER NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, UNIQUE(user_id, day))",
   ];
   for (const sql of stmts) {
     try { await db.prepare(sql).run(); } catch (e) { /* 已存在或测试假库，忽略 */ }
@@ -2061,6 +2062,57 @@ async function handleAdminSuggestions(db, request) {
 }
 
 
+/* ---------------- NNUE 每日额度（普通 2 局 / 会员 5 局 / 开发者不限） ---------------- */
+
+function beijingDay(now) {
+  return new Date(now + 8 * 3600000).toISOString().slice(0, 10);
+}
+function nnueLimit(user) {
+  if (user.role === "developer") return null; // 不限
+  return user.member ? 5 : 2;
+}
+async function nnueQuotaState(db, user) {
+  const day = beijingDay(Date.now());
+  const row = await db.prepare(
+    "SELECT count FROM nnue_usage WHERE user_id = ? AND day = ?"
+  ).bind(user.id, day).first();
+  const used = row ? row.count : 0;
+  const limit = nnueLimit(user);
+  return { day, limit, used, remaining: limit === null ? null : Math.max(0, limit - used) };
+}
+async function handleNnueQuota(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录后才能使用 NNUE 评估");
+  const q = await nnueQuotaState(db, user);
+  return json({ ok: true, ...q });
+}
+async function handleNnueUse(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录后才能使用 NNUE 评估");
+  const day = beijingDay(Date.now());
+  const limit = nnueLimit(user);
+  await db.prepare(
+    "INSERT OR IGNORE INTO nnue_usage (user_id, day, count) VALUES (?, ?, 0)"
+  ).bind(user.id, day).run();
+  const upd = limit === null
+    ? await db.prepare(
+        "UPDATE nnue_usage SET count = count + 1 WHERE user_id = ? AND day = ?"
+      ).bind(user.id, day).run()
+    : await db.prepare(
+        "UPDATE nnue_usage SET count = count + 1 WHERE user_id = ? AND day = ? AND count < ?"
+      ).bind(user.id, day, limit).run();
+  const q = await nnueQuotaState(db, user);
+  if (!upd.meta || !upd.meta.changes) {
+    return json({
+      ok: false,
+      error: "今日 NNUE 局数已用完（" + (user.member ? "会员" : "普通用户") +
+        "每日 " + limit + " 局" + (user.member ? "" : "，会员每日 5 局") + "），明天再来",
+      ...q,
+    }, 429);
+  }
+  return json({ ok: true, ...q });
+}
+
 export async function onRequest(context) {
   const { request, env } = context;
   pushEnv = env;
@@ -2078,7 +2130,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.24.2", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.25.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
@@ -2142,6 +2194,8 @@ export async function onRequest(context) {
     if (path === "/api/activity/claim" && request.method === "POST") return await handleActivityClaim(env.DB, request);
     if (path === "/api/activity/suggest" && request.method === "POST") return await handleActivitySuggest(env.DB, request);
     if (path === "/api/me/title" && request.method === "POST") return await handleEquipTitle(env.DB, request);
+    if (path === "/api/nnue/quota" && request.method === "GET") return await handleNnueQuota(env.DB, request);
+    if (path === "/api/nnue/use" && request.method === "POST") return await handleNnueUse(env.DB, request);
     if (path === "/api/admin/activities") return await handleAdminActivities(env.DB, request);
     if (path === "/api/admin/suggestions") return await handleAdminSuggestions(env.DB, request);
     if (path === "/api/friends") return await handleFriends(env.DB, request);
