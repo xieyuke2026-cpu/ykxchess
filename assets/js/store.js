@@ -142,7 +142,7 @@
   /* ---------------- 设置 ---------------- */
 
   var DEFAULT_SETTINGS = {
-    darkMode: false,
+    darkMode: true,
     theme: "wood",
     pieceSet: "chessnut",
     panelOpacity: 0.94,
@@ -176,6 +176,12 @@
     try { data = JSON.parse(raw); } catch (e) { return; }
     if (!data || typeof data !== "object") { return; }
     state.settings = Object.assign({}, DEFAULT_SETTINGS, data.settings || {});
+    try {
+      if (!LS.getItem("ykx-chess.darkV2")) {
+        state.settings.darkMode = true;
+        LS.setItem("ykx-chess.darkV2", "1");
+      }
+    } catch (e) { /* ignore */ }
     state.users = Array.isArray(data.users) ? data.users : [];
     state.currentUser = data.currentUser || null;
     state.gameLib = Array.isArray(data.gameLib) ? data.gameLib : [];
@@ -226,7 +232,7 @@
     root.style.setProperty("--tex-panel", th.panel ? 'url("assets/textures/' + th.panel + '.jpg")' : "none");
     // 面板底色通透度（与贴图叠加，保持文字可读）
     root.style.setProperty("--panel", s.darkMode
-      ? hexToRgba("#161b22", s.panelOpacity)
+      ? hexToRgba("#2a211a", s.panelOpacity)
       : hexToRgba("#ffffff", s.panelOpacity));
   }
 

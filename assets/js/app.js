@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.26.0";
+  window.__APP_VERSION = "1.27.0";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -471,17 +471,28 @@
         '" data-route="' + r.id + '">' + icon(r.ico) + "<span>" + esc(r.label) + "</span></button>";
     }).join("");
     var user = Store.currentUser();
-    el("sideMenuFoot").textContent = user
-      ? user.nickname + " · ELO " + user.elo
-      : "ykx-chess";
+    el("sideMenuFoot").innerHTML = (user
+      ? '<button class="side-user" data-route="account"><span class="avatar"><img src="' +
+        esc(Store.avatarSrc(user.avatarIndex)) + '" alt="" /></span><span class="side-user-meta"><strong>' +
+        esc(user.nickname) + '</strong><span>ELO ' + user.elo + "</span></span></button>"
+      : '<button class="btn primary block" data-route="account">登录 / 注册</button>') +
+      '<div class="side-version">ykx-chess v' + window.__APP_VERSION + "</div>";
     hydrate();
   }
 
+  function wideLayout() { return window.matchMedia("(min-width: 900px)").matches; }
   function openMenu(open) {
+    if (wideLayout()) {
+      el("sideMenu").hidden = false;
+      el("menuOverlay").hidden = true;
+      renderMenu();
+      return;
+    }
     el("sideMenu").hidden = !open;
     el("menuOverlay").hidden = !open;
     if (open) { renderMenu(); }
   }
+  window.addEventListener("resize", function () { openMenu(false); });
 
   function cancelMatchmakingOnExit() {
     var g = S.game;
@@ -558,46 +569,111 @@
     if (db) db.addEventListener("click", function () { localStorage.setItem("ykx-chess.installHintDismissed", "1"); box.innerHTML = ""; });
   }
 
+  function miniBoard(fen) {
+    var rows = String(fen || "").split(" ")[0].split("/");
+    var html = '<span class="mini-board" aria-hidden="true">';
+    for (var r = 0; r < 8; r++) {
+      var row = rows[r] || "";
+      var c = 0;
+      for (var i = 0; i < row.length && c < 8; i++) {
+        var ch = row[i];
+        if (/\d/.test(ch)) {
+          for (var k = 0; k < Number(ch) && c < 8; k++, c++) {
+            html += '<span class="mb-sq ' + ((r + c) % 2 ? "d" : "l") + '"></span>';
+          }
+        } else {
+          var code = (ch === ch.toUpperCase() ? "w" : "b") + ch.toUpperCase();
+          html += '<span class="mb-sq ' + ((r + c) % 2 ? "d" : "l") + '"><img src="' +
+            esc(Store.pieceSrc(settings().pieceSet, code)) + '" alt="" /></span>';
+          c++;
+        }
+      }
+      while (c < 8) { html += '<span class="mb-sq ' + ((r + c) % 2 ? "d" : "l") + '"></span>'; c++; }
+    }
+    return html + "</span>";
+  }
+
   function renderHome() {
     var user = Store.currentUser();
     var lib = Store.gameLib;
+    var streak = { streak: 0, best: 0 };
+    try { streak = JSON.parse(localStorage.getItem("ykx-chess.puzzleStreak") || "null") || streak; } catch (e) { }
+    var daily = null;
+    try { daily = dailyPuzzle(); } catch (e) { }
     el("homeHero").innerHTML =
-      '<div class="hero-art"><img src="' + esc(Store.pieceSrc(settings().pieceSet, "wN")) + '" alt="" /></div>' +
-      "<div><div class=\"hero-title\">ykx-chess</div>" +
-      '<p class="hero-desc">自研国际象棋引擎：人机对战、双人对战、残局训练、复盘分析与引擎测试台，全部在浏览器本地运行。</p>' +
-      '<div class="badges"><span class="badge green">引擎 Worker</span>' +
-      '<span class="badge blue">开局库</span><span class="badge accent">残局知识</span>' +
-      '<span class="badge purple">FEN / PGN</span></div></div>';
+      '<button class="home-banner" data-route="activities">' +
+      '<img src="assets/activity-banner.png" alt="" />' +
+      '<span class="home-banner-txt"><strong>限时活动进行中</strong>' +
+      '<span>早鸟 · 邀请好友 · 每日打卡，领会员天数和专属头衔</span></span>' +
+      '<span class="home-banner-cta">去看看</span></button>' +
+      '<div class="home-user-row">' +
+      (user
+        ? '<span class="avatar lg"><img src="' + esc(Store.avatarSrc(user.avatarIndex)) + '" alt="" /></span>' +
+          '<span class="home-user-meta"><strong>' + esc(user.nickname) + '</strong>' +
+          '<span>ELO ' + user.elo + "</span></span>"
+        : '<span class="home-user-meta"><strong>欢迎来到 ykx-chess</strong>' +
+          '<span>登录后同步战绩、联机对弈、参加活动</span></span>' +
+          '<button class="btn primary" data-route="account">登录 / 注册</button>') +
+      '<span class="spacer"></span>' +
+      '<span class="streak-pill">🔥 谜题连胜 ' + (streak.streak || 0) + " 天</span></div>";
     renderInstallHint();
+    var times = [10, 5, 3, 0];
+    var timeLabel = function (t) { return t === 0 ? "不限时" : t + " 分钟"; };
     var cards = [
-      { route: "game", mode: "pve", ico: "cpu", title: "人机对战", tag: difficultyLabel(settings().difficulty), desc: "五档难度 AI，开局库与残局知识加持。" },
       { route: "game", mode: "pvp", ico: "users", title: "双人对战", tag: "同屏", desc: "两个人轮流在同一块棋盘上走子。" },
-      { route: "online", ico: "zap", title: "联机对战", tag: "邀请码", desc: "创建房间发邀请码，和朋友真人对弈。" },
-      { route: "activities", ico: "medal", title: "限时活动", tag: "领会员", desc: "早鸟活动与社区意见收集，领会员天数和专属头衔。" },
-      { route: "puzzle", ico: "puzzle", title: "谜题题库", tag: "每日一题", desc: "将杀谜题题库，每天一道，也可以随便刷。" },
       { route: "endgame", ico: "target", title: "残局训练", tag: "KQK / KRK / KBBK", desc: "经典基础残局，引擎最优应招。" },
       { route: "aitest", ico: "flask-conical", title: "AI 测试台", tag: "perft / FEN", desc: "装载局面、跑搜索、做引擎自测。" },
       { route: "aiinfo", ico: "brain", title: "AI 算法说明", tag: "原理", desc: "搜索、评估、开局库与难度设计。" },
       { route: "settings", ico: "palette", title: "外观与设置", tag: Store.pieceSetLabel(settings().pieceSet), desc: "棋盘材质、棋子套装、深色模式。" }
     ];
-    el("homeCards").innerHTML = cards.map(function (c, i) {
-      return '<button class="entry-card' + (i === 0 && lib.length === 0 ? " entry-card-guide" : "") +
-        '" data-home-card="' + i + '">' +
-        (i === 0 && lib.length === 0 ? '<span class="guide-tag">新手从这里开始 →</span>' : "") +
-        '<span class="entry-top"><span class="entry-ico">' + icon(c.ico) + '</span>' +
-        '<span class="entry-tag">' + esc(c.tag) + "</span></span>" +
-        '<span class="entry-title">' + esc(c.title) + "</span>" +
-        '<span class="entry-desc">' + esc(c.desc) + "</span></button>";
-    }).join("");
+    el("homeCards").innerHTML =
+      '<div class="home-grid">' +
+      '<div class="home-card quick-card"><div class="home-card-title">在线下棋</div>' +
+      '<div class="quick-times">' + times.map(function (t) {
+        return '<button class="quick-time' + (S.setup.timeMinutes === t ? " active" : "") +
+          '" data-quick-time="' + t + '">' + timeLabel(t) + "</button>";
+      }).join("") + "</div>" +
+      '<button class="btn play-big" id="quickPlayBtn">开始对局</button>' +
+      '<button class="btn home-wide-btn" data-route="online">' + icon("zap") + " 联机对战</button>" +
+      '<button class="btn home-wide-btn" id="quickAiBtn">' + icon("cpu") + " 和 AI 下棋 · " + esc(difficultyLabel(settings().difficulty)) + "</button>" +
+      '<button class="btn home-wide-btn" data-route="friends">' + icon("users") + " 和朋友下棋</button></div>" +
+      '<button class="home-card board-card" data-route="puzzle">' + miniBoard(daily ? daily.fen : INITIAL_FEN) +
+      '<span class="home-card-foot"><span class="home-card-name">今日谜题</span>' +
+      '<span class="home-card-sub">白方一步将杀 · 🔥 连胜 ' + (streak.streak || 0) + " 天</span>" +
+      '<span class="btn home-card-btn">解决谜题</span></span></button>' +
+      '<button class="home-card board-card" id="nnueCard">' + miniBoard(INITIAL_FEN) +
+      '<span class="home-card-foot"><span class="home-card-name">NNUE 挑战</span>' +
+      '<span class="home-card-sub">自研神经网络评估，浏览器本地运行</span>' +
+      '<span class="btn home-card-btn">挑战 NNUE</span></span></button>' +
+      '<button class="home-card board-card" data-route="activities">' +
+      '<span class="home-act-art"><img src="assets/activity-banner.png" alt="" /></span>' +
+      '<span class="home-card-foot"><span class="home-card-name">限时活动</span>' +
+      '<span class="home-card-sub">领会员天数和专属头衔</span>' +
+      '<span class="btn home-card-btn">参加活动</span></span></button>' +
+      "</div>" +
+      '<div class="section-label">更多玩法</div>' +
+      '<div class="card-grid">' + cards.map(function (c, i) {
+        return '<button class="entry-card" data-home-card="' + i + '">' +
+          '<span class="entry-top"><span class="entry-ico">' + icon(c.ico) + '</span>' +
+          '<span class="entry-tag">' + esc(c.tag) + "</span></span>" +
+          '<span class="entry-title">' + esc(c.title) + "</span>" +
+          '<span class="entry-desc">' + esc(c.desc) + "</span></button>";
+      }).join("") + "</div>";
+    UI.qsa("[data-quick-time]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        S.setup.timeMinutes = Number(btn.getAttribute("data-quick-time"));
+        renderHome();
+      });
+    });
+    el("quickPlayBtn").addEventListener("click", function () { S.setup.mode = "pve"; go("setup"); });
+    el("quickAiBtn").addEventListener("click", function () { S.setup.mode = "pve"; go("setup"); });
+    el("nnueCard").addEventListener("click", function () {
+      S.setup.mode = "pve"; S.setup.evalEngine = "nnue"; go("setup");
+    });
     UI.qsa("[data-home-card]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         var c = cards[Number(btn.getAttribute("data-home-card"))];
-        
-        if (c.mode) {
-          S.setup.mode = c.mode;
-          go("setup");
-          return;
-        }
+        if (c.mode) { S.setup.mode = c.mode; go("setup"); return; }
         go(c.route);
       });
     });
@@ -1594,7 +1670,7 @@
       if (!d.ok || !d.loggedIn) { panel.innerHTML = '<p class="dim">加载失败。</p>'; return; }
       var fmt = function (ms) { return new Date(ms).toLocaleDateString(); };
       var suggStatus = { pending: "待审核", valid: "有效 ✓", invalid: "未通过" };
-      var suggColor = { pending: "#111", valid: "#1a9e54", invalid: "#d93025" };
+      var suggColor = { pending: "#e8e2d9", valid: "#1a9e54", invalid: "#d93025" };
       panel.innerHTML =
         '<div class="panel"><div class="setup-title">早鸟访问</div>' +
         '<p class="dim">' + fmt(d.config.early.start) + " – " + fmt(d.config.early.end) +
@@ -1617,7 +1693,7 @@
         (d.suggestions.length
           ? '<div style="margin-top:12px">' + d.suggestions.map(function (x) {
               return '<div style="padding:8px 0;border-bottom:1px solid rgba(148,163,184,.2)">' +
-                '<span class="badge" style="color:' + (suggColor[x.status] || "#111") + ';font-weight:700">' + (suggStatus[x.status] || x.status) + "</span> " + esc(x.body) +
+                '<span class="badge" style="color:' + (suggColor[x.status] || "#e8e2d9") + ';font-weight:700">' + (suggStatus[x.status] || x.status) + "</span> " + esc(x.body) +
                 ' <span class="dim">' + new Date(x.createdAt).toLocaleDateString() + "</span></div>";
             }).join("") + "</div>"
           : "") +
