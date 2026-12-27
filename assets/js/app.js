@@ -26,6 +26,7 @@
     { id: "game", label: "对局", ico: "swords" },
     { id: "online", label: "联机对战", ico: "zap" },
     { id: "announcements", label: "公告", ico: "bell" },
+    { id: "activities", label: "活动", ico: "medal" },
     { id: "friends", label: "好友", ico: "users" },
     { id: "puzzle", label: "谜题题库", ico: "puzzle" },
     { id: "endgame", label: "残局训练", ico: "target" },
@@ -180,6 +181,13 @@
   function finishGame(result, reason) {
     var g = S.game;
     if (!g || g.result) { return; }
+    if (window.Cloud && Cloud.loggedIn) {
+      if (g.puzzleIdx !== undefined && result === "1-0") {
+        Cloud.api("/api/activity/progress", "POST", { type: "puzzle", puzzleIdx: g.puzzleIdx }).catch(function () {});
+      } else if (g.mode === "pve" && g.puzzleIdx === undefined) {
+        Cloud.api("/api/activity/progress", "POST", { type: "ai_game", moves: g.records.length }).catch(function () {});
+      }
+    }
     if (g.puzzleIdx !== undefined && result === "1-0") {
       try {
         var solved = JSON.parse(localStorage.getItem("ykx-chess.puzzleSolved") || "[]");
@@ -430,6 +438,7 @@
     if (route === "puzzle") { renderPuzzles(); }
     if (route === "friends") { renderFriends(); }
     if (route === "announcements") { renderAnnouncements(); }
+    if (route === "activities") { renderActivities(); }
     if (route === "aiinfo") { renderAiInfo(); }
     if (route === "aitest") { renderAiTest(); }
     if (route === "settings") { renderSettings(); }
@@ -492,6 +501,7 @@
       { route: "game", mode: "pve", ico: "cpu", title: "人机对战", tag: difficultyLabel(settings().difficulty), desc: "五档难度 AI，开局库与残局知识加持。" },
       { route: "game", mode: "pvp", ico: "users", title: "双人对战", tag: "同屏", desc: "两个人轮流在同一块棋盘上走子。" },
       { route: "online", ico: "zap", title: "联机对战", tag: "邀请码", desc: "创建房间发邀请码，和朋友真人对弈。" },
+      { route: "activities", ico: "medal", title: "限时活动", tag: "领会员", desc: "早鸟活动与社区意见收集，领会员天数和专属头衔。" },
       { route: "puzzle", ico: "puzzle", title: "谜题题库", tag: "每日一题", desc: "将杀谜题题库，每天一道，也可以随便刷。" },
       { route: "endgame", ico: "target", title: "残局训练", tag: "KQK / KRK / KBBK", desc: "经典基础残局，引擎最优应招。" },
       { route: "aitest", ico: "flask-conical", title: "AI 测试台", tag: "perft / FEN", desc: "装载局面、跑搜索、做引擎自测。" },
@@ -1392,6 +1402,122 @@
     load();
   }
 
+
+  function progressBar(label, cur, goal) {
+    var pct = Math.min(100, Math.round(cur / goal * 100));
+    return '<div class="act-progress"><div class="act-progress-head"><span>' + esc(label) +
+      '</span><span class="dim">' + Math.min(cur, goal) + " / " + goal + "</span></div>" +
+      '<div class="act-track"><div class="act-fill" style="width:' + pct + '%"></div></div></div>';
+  }
+  function claimBtn(which, claimed, can) {
+    if (claimed) return '<button class="btn ghost" disabled>已领取</button>';
+    return '<button class="btn primary" data-claim="' + which + '"' + (can ? "" : " disabled") + ">领取奖励</button>";
+  }
+  function titleListHtml(d) {
+    if (!d.titles || !d.titles.length) {
+      return '<p class="dim">还没有头衔。参加活动，或成为会员/开发者后可在这里装备。</p>';
+    }
+    return d.titles.map(function (t) {
+      var equipped = d.equippedTitle && d.equippedTitle.key === t.key;
+      return '<div style="display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap">' +
+        '<span style="flex:1;min-width:140px"><span class="badge ' +
+        (t.key === "developer" ? "purple" : t.key === "member" ? "gold" : "title-badge") + '">' +
+        esc(t.name) + "</span></span>" +
+        (equipped
+          ? '<span class="dim">装备中</span><button class="btn ghost" data-title-equip="">拆卸</button>'
+          : '<button class="btn" data-title-equip="' + esc(t.key) + '">装备</button>') +
+        "</div>";
+    }).join("");
+  }
+  function bindTitleButtons(box, rerender) {
+    UI.qsa("[data-title-equip]", box).forEach(function (b) {
+      b.addEventListener("click", function () {
+        var key = b.getAttribute("data-title-equip");
+        Cloud.api("/api/me/title", "POST", { titleKey: key || null }).then(function (r) {
+          UI.toast(r.ok ? (key ? "头衔已装备" : "头衔已拆卸") : (r.error || "操作失败"));
+          if (r.ok) rerender();
+        }).catch(function () { UI.toast("连不上服务器"); });
+      });
+    });
+  }
+  function renderTitleBox() {
+    var box = el("titleBox");
+    if (!box || !window.Cloud || !Cloud.loggedIn) return;
+    Cloud.api("/api/activity").then(function (d) {
+      if (!d.ok || !d.loggedIn) return;
+      box.innerHTML = '<div class="field-label">我的头衔</div>' + titleListHtml(d);
+      bindTitleButtons(box, renderTitleBox);
+      hydrate();
+    }).catch(function () {});
+  }
+  function renderActivities() {
+    var panel = el("activityPanel");
+    if (!panel) return;
+    if (!window.Cloud || !Cloud.loggedIn) {
+      panel.innerHTML = '<div class="panel"><div class="setup-title">早鸟访问</div>' +
+        '<p class="dim" style="line-height:1.8">活动期间注册账号，完成 3 场 AI 对局 + 5 道不同谜题，领 7 天会员和头衔「早起的棋手有兵吃！」；再完成 1 场联机对局，再领 3 天会员。老用户自动完成，可直接领取。</p>' +
+        '<div class="setup-title" style="margin-top:14px">社区意见收集</div>' +
+        '<p class="dim" style="line-height:1.8">提交至少 2 条建议，其中至少 1 条被认定为有效（被采纳或指出真实问题），领 7 天会员和头衔「社区贡献达人」。</p>' +
+        '<button class="btn primary" data-route="account">登录后参加</button></div>';
+      hydrate();
+      return;
+    }
+    panel.innerHTML = '<p class="dim">加载中…</p>';
+    Cloud.api("/api/activity").then(function (d) {
+      if (!d.ok || !d.loggedIn) { panel.innerHTML = '<p class="dim">加载失败。</p>'; return; }
+      var fmt = function (ms) { return new Date(ms).toLocaleDateString(); };
+      var suggStatus = { pending: "待审核", valid: "有效 ✓", invalid: "未通过" };
+      panel.innerHTML =
+        '<div class="panel"><div class="setup-title">早鸟访问</div>' +
+        '<p class="dim">' + fmt(d.config.early.start) + " – " + fmt(d.config.early.end) +
+        (d.oldUser ? " · 你是老用户，已自动完成，可直接领取" : " · 期间注册，完成任务领 7 天会员 + 头衔「早起的棋手有兵吃！」") + "</p>" +
+        progressBar("AI 对局（每局至少 10 步）", d.progress.aiGames, 3) +
+        progressBar("不同谜题", d.progress.puzzles, 5) +
+        '<p style="margin-top:10px">' + claimBtn("early", d.claimed.early, d.canClaim.early) + "</p>" +
+        '<div style="border-top:1px solid rgba(148,163,184,.2);margin-top:14px;padding-top:12px">' +
+        '<p class="dim">再完成 1 场联机对局，再领 3 天会员。</p>' +
+        progressBar("联机对局", d.progress.onlineGames, 1) +
+        '<p style="margin-top:10px">' + claimBtn("earlyOnline", d.claimed.earlyOnline, d.canClaim.earlyOnline) + "</p></div></div>" +
+        '<div class="panel" style="margin-top:14px"><div class="setup-title">社区意见收集</div>' +
+        '<p class="dim">' + fmt(d.config.community.start) + " – " + fmt(d.config.community.end) +
+        " · 提交至少 2 条建议，至少 1 条有效（被采纳或指出真实问题），领 7 天会员 + 头衔「社区贡献达人」。</p>" +
+        progressBar("已提交建议", d.suggestionCounts.total, 2) +
+        progressBar("有效建议", d.suggestionCounts.valid, 1) +
+        '<textarea class="input" id="suggestInput" rows="3" maxlength="500" placeholder="写下你的建议（10–500 字）" style="margin-top:10px;width:100%"></textarea>' +
+        '<p style="margin-top:8px"><button class="btn" id="suggestBtn">提交建议</button> ' +
+        claimBtn("community", d.claimed.community, d.canClaim.community) + "</p>" +
+        (d.suggestions.length
+          ? '<div style="margin-top:12px">' + d.suggestions.map(function (x) {
+              return '<div style="padding:8px 0;border-bottom:1px solid rgba(148,163,184,.2)">' +
+                '<span class="badge">' + (suggStatus[x.status] || x.status) + "</span> " + esc(x.body) +
+                ' <span class="dim">' + new Date(x.createdAt).toLocaleDateString() + "</span></div>";
+            }).join("") + "</div>"
+          : "") +
+        "</div>" +
+        '<div class="panel" style="margin-top:14px"><div class="setup-title">我的头衔</div>' +
+        titleListHtml(d) + "</div>";
+      UI.qsa("[data-claim]", panel).forEach(function (b) {
+        b.addEventListener("click", function () {
+          b.disabled = true;
+          Cloud.api("/api/activity/claim", "POST", { activity: b.getAttribute("data-claim") })
+            .then(function (r) {
+              UI.toast(r.ok ? "奖励已到账：" + r.days + " 天会员" + (r.title ? " + 头衔「" + r.title.name + "」" : "") : (r.error || "领取失败"));
+              renderActivities();
+            }).catch(function () { UI.toast("连不上服务器"); renderActivities(); });
+        });
+      });
+      el("suggestBtn").addEventListener("click", function () {
+        var text = el("suggestInput").value.trim();
+        Cloud.api("/api/activity/suggest", "POST", { body: text }).then(function (r) {
+          UI.toast(r.ok ? "建议已提交，等待审核" : (r.error || "提交失败"));
+          if (r.ok) renderActivities();
+        }).catch(function () { UI.toast("连不上服务器"); });
+      });
+      bindTitleButtons(panel, renderActivities);
+      hydrate();
+    }).catch(function () { panel.innerHTML = '<p class="dim">加载失败。</p>'; });
+  }
+
   function renderAnnouncements() {
     var panel = el("announcePanel");
     if (!panel) { return; }
@@ -1429,7 +1555,7 @@
         var state = f.status === "accepted" ? "好友 · ELO " + f.elo
           : f.direction === "incoming" ? "请求加你为好友" : "等待对方同意";
         return '<div style="display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap">' +
-          '<span style="flex:1;min-width:160px"><strong>' + esc(f.nickname) + '</strong> @' + esc(f.username) +
+          '<span style="flex:1;min-width:160px"><strong>' + esc(f.nickname) + '</strong>' + badgeHtml(f.role, f.member, f.title) + ' @' + esc(f.username) +
           (f.uid ? ' <span class="dim">UID ' + esc(f.uid) + '</span>' : "") +
           ' <span class="dim">' + state + '</span> ' + onlineDot(f.online) + '</span>' +
           (f.status === "accepted" ? userActions({ id: f.userId, username: f.username, nickname: f.nickname, friendStatus: "accepted" }) : "") +
@@ -1455,7 +1581,7 @@
           }
           box.innerHTML = r.users.map(function (u) {
             return '<div style="display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap">' +
-              '<span style="flex:1;min-width:160px"><strong>' + esc(u.nickname) + '</strong> @' + esc(u.username) +
+              '<span style="flex:1;min-width:160px"><strong>' + esc(u.nickname) + '</strong>' + badgeHtml(u.role, u.member, u.title) + ' @' + esc(u.username) +
               ' <span class="dim">UID ' + esc(u.uid) + ' · ELO ' + u.elo + '</span> ' + onlineDot(u.online) + '</span>' +
               userActions(u) + '</div>';
           }).join("");
@@ -1826,7 +1952,11 @@
 
 
 
-  function badgeHtml(role, member) {
+  function badgeHtml(role, member, title) {
+    if (title && title.name) {
+      var cls = title.key === "developer" ? "purple" : title.key === "member" ? "gold" : "title-badge";
+      return ' <span class="badge ' + cls + '">' + esc(title.name) + "</span>";
+    }
     var out = "";
     if (role === "developer") { out += ' <span class="badge purple">开发者</span>'; }
     if (member) { out += ' <span class="badge gold">会员</span>'; }
@@ -1910,7 +2040,7 @@
       } else {
         html += data.leaders.map(function (r) {
           return '<div class="lb-row"><span class="lb-rank">' + r.rank + '</span>' +
-            '<span class="lb-name">' + esc(r.nickname) + badgeHtml(r.role, r.member) + ' <span class="dim">#' + r.id + "</span></span>" +
+            '<span class="lb-name">' + esc(r.nickname) + badgeHtml(r.role, r.member, r.title) + ' <span class="dim">#' + r.id + "</span></span>" +
             "<span><strong>" + r.elo + "</strong>" +
             (r.gain !== undefined ? ' <span class="dim">' + (r.gain >= 0 ? "+" : "") + r.gain + "</span>" : "") +
             "</span>" +
@@ -2511,6 +2641,7 @@
         '<button class="btn" id="acctLogout">' + icon("log-out") + "<span>退出登录</span></button></div>" +
         (window.Cloud && Cloud.loggedIn
           ? '<div id="memberBox" style="margin-top:14px"><p class="dim">会员状态加载中…</p></div>' +
+            '<div id="titleBox" style="margin-top:14px"></div>' +
             '<div style="margin-top:14px"><div class="field-label">修改密码</div>' +
             '<div class="field"><input class="input" id="oldPass" type="password" placeholder="原密码" autocomplete="current-password" /></div>' +
             '<div class="field"><input class="input" id="newPass" type="password" placeholder="新密码（至少 6 位）" autocomplete="new-password" /></div>' +
@@ -2543,6 +2674,7 @@
             }
           }).catch(function () { UI.toast("连不上服务器"); });
         });
+        renderTitleBox();
         onlineApi("/api/leaderboard", "GET").then(function (data) {
           var box = el("memberBox");
           if (!box || !data.ok || !data.me) { return; }
@@ -2744,7 +2876,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.23.0";
+      var APP_VERSION = "1.24.0";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.appVersion && (function () {

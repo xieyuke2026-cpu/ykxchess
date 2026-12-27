@@ -10,6 +10,19 @@
   var ONBOARDED_KEY = "ykx-chess.onboarded";
 
   var DICT = {
+    "活动": "Events", "限时活动": "Limited-time events", "领会员": "Win membership",
+    "早鸟活动与社区意见收集，领会员天数和专属头衔。": "Early-bird and community events: earn membership days and exclusive titles.",
+    "限时活动：领会员天数和专属头衔。": "Limited-time events: earn membership days and exclusive titles.",
+    "早鸟访问": "Early Bird", "社区意见收集": "Community Feedback",
+    "我的头衔": "My Titles", "领取奖励": "Claim reward", "已领取": "Claimed",
+    "提交建议": "Submit suggestion", "装备": "Equip", "拆卸": "Unequip", "装备中": "Equipped",
+    "登录后参加": "Sign in to join", "待审核": "Pending review", "未通过": "Not accepted",
+    "已提交建议": "Suggestions submitted", "有效建议": "Valid suggestions",
+    "不同谜题": "Distinct puzzles", "联机对局": "Online games",
+    "AI 对局（每局至少 10 步）": "AI games (10+ moves each)",
+    "再完成 1 场联机对局，再领 3 天会员。": "Finish 1 online game to claim 3 more membership days.",
+    "活动期间注册账号，完成 3 场 AI 对局 + 5 道不同谜题，领 7 天会员和头衔「早起的棋手有兵吃！」；再完成 1 场联机对局，再领 3 天会员。老用户自动完成，可直接领取。": "Register during the event, finish 3 AI games and 5 distinct puzzles to claim 7 membership days and an exclusive title. Finish 1 online game for 3 more days. Existing users complete it automatically.",
+    "提交至少 2 条建议，其中至少 1 条被认定为有效（被采纳或指出真实问题），领 7 天会员和头衔「社区贡献达人」。": "Submit at least 2 suggestions with at least 1 judged valid (adopted or pointing out a real issue) to claim 7 membership days and an exclusive title.",
     "自研国际象棋引擎：人机对战、双人对战、残局训练、复盘分析与引擎测试台，全部在浏览器本地运行。": "A hand-written chess engine: play vs AI, 2 players, endgame training, game review and an engine test bench — all running locally in your browser.",
     "五档难度 AI，开局库与残局知识加持。": "Five AI levels with an opening book and endgame knowledge.",
     "两个人轮流在同一块棋盘上走子。": "Two people take turns on the same board.",
