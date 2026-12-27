@@ -1277,6 +1277,92 @@
     });
   }
 
+  function onlineDot(online) {
+    if (online === null || online === undefined) { return ""; }
+    return '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' +
+      (online ? "#22c55e" : "#94a3b8") + ';margin-right:4px"></span>' +
+      (online ? "在线" : "离线");
+  }
+
+  function userActions(u) {
+    var add = u.friendStatus === "accepted" ? ""
+      : u.friendStatus === "pending" ? '<button class="btn ghost" disabled>已申请</button>'
+      : '<button class="btn" data-user-add="' + esc(u.username) + '">加好友</button>';
+    return add +
+      '<button class="btn primary" data-user-challenge="' + u.id + '">对战</button>' +
+      '<button class="btn" data-user-chat="' + u.id + '" data-user-name="' + esc(u.nickname) + '">聊天</button>' +
+      '<button class="btn ghost" data-user-report="' + u.id + '" data-user-name="' + esc(u.nickname) + '">举报</button>';
+  }
+
+  function bindUserActions(panel) {
+    UI.qsa("[data-user-add]", panel).forEach(function (b) {
+      b.addEventListener("click", function () {
+        Cloud.api("/api/friends", "POST", { action: "add", username: b.getAttribute("data-user-add") })
+          .then(function (r) {
+            UI.toast(r.ok ? "好友申请已发送" : (r.error || "添加失败"));
+            if (r.ok) { renderFriends(); }
+          });
+      });
+    });
+    UI.qsa("[data-user-challenge]", panel).forEach(function (b) {
+      b.addEventListener("click", function () { challengeUser(Number(b.getAttribute("data-user-challenge"))); });
+    });
+    UI.qsa("[data-user-chat]", panel).forEach(function (b) {
+      b.addEventListener("click", function () {
+        openDm(Number(b.getAttribute("data-user-chat")), b.getAttribute("data-user-name"));
+      });
+    });
+    UI.qsa("[data-user-report]", panel).forEach(function (b) {
+      b.addEventListener("click", function () {
+        reportUser(Number(b.getAttribute("data-user-report")), b.getAttribute("data-user-name"));
+      });
+    });
+  }
+
+  function challengeUser(userId) {
+    Cloud.api("/api/rooms", "POST", { side: "white", timeMinutes: 0, isPublic: false })
+      .then(function (r) {
+        if (!r.ok) { UI.toast(r.error || "创建房间失败"); return; }
+        return Cloud.api("/api/friends", "POST", { action: "challenge", userId: userId, code: r.room.code })
+          .then(function () {
+            UI.toast("挑战已发送，邀请码 " + r.room.code);
+            enterRoom(r.room);
+          });
+      });
+  }
+
+  function openDm(userId, name) {
+    var panel = el(S.route === "friends" ? "friendsPagePanel" : "friendsPanel");
+    if (!panel) { return; }
+    function load() {
+      Cloud.api("/api/dms/" + userId).then(function (d) {
+        var msgs = (d.messages || []).map(function (m) {
+          return '<div style="text-align:' + (m.mine ? "right" : "left") + ';margin:4px 0">' +
+            '<span style="display:inline-block;padding:6px 10px;border-radius:12px;background:' +
+            (m.mine ? "#2f6fed;color:#fff" : "rgba(148,163,184,.25)") + '">' + esc(m.body) + '</span></div>';
+        }).join("");
+        panel.innerHTML = '<div class="setup-title">与 ' + esc(name) + ' 聊天</div>' +
+          '<div style="max-height:320px;overflow:auto;padding:6px 0">' +
+          (msgs || '<div class="dim">还没有消息，打个招呼吧。</div>') + '</div>' +
+          '<div style="display:flex;gap:8px;margin-top:10px">' +
+          '<input class="input" id="dmInput" placeholder="输入消息" />' +
+          '<button class="btn primary" id="dmSend" style="flex:0 0 auto">发送</button>' +
+          '<button class="btn ghost" id="dmBack" style="flex:0 0 auto">返回</button></div>';
+        el("dmBack").addEventListener("click", renderFriends);
+        function send() {
+          var text = el("dmInput").value.trim();
+          if (!text) { return; }
+          Cloud.api("/api/dms/" + userId, "POST", { body: text }).then(function (r) {
+            if (r.ok) { load(); } else { UI.toast(r.error || "发送失败"); }
+          });
+        }
+        el("dmSend").addEventListener("click", send);
+        el("dmInput").addEventListener("keydown", function (e) { if (e.key === "Enter") { send(); } });
+      });
+    }
+    load();
+  }
+
   function renderFriends() {
     var panel = el(S.route === "friends" ? "friendsPagePanel" : "friendsPanel");
     if (!panel) { return; }
@@ -1292,50 +1378,47 @@
       var rows = (d.friends || []).map(function (f) {
         var state = f.status === "accepted" ? "好友 · ELO " + f.elo
           : f.direction === "incoming" ? "请求加你为好友" : "等待对方同意";
-        return '<div style="display:flex;gap:8px;align-items:center;padding:6px 0">' +
-          '<span style="flex:1"><strong>' + esc(f.nickname) + '</strong> @' + esc(f.username) +
+        return '<div style="display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap">' +
+          '<span style="flex:1;min-width:160px"><strong>' + esc(f.nickname) + '</strong> @' + esc(f.username) +
           (f.uid ? ' <span class="dim">UID ' + esc(f.uid) + '</span>' : "") +
-          ' <span class="dim">' + state + '</span></span>' +
-          (f.status === "accepted"
-            ? '<button class="btn primary" data-friend-challenge="' + f.userId + '">挑战</button>' : "") +
+          ' <span class="dim">' + state + '</span> ' + onlineDot(f.online) + '</span>' +
+          (f.status === "accepted" ? userActions({ id: f.userId, username: f.username, nickname: f.nickname, friendStatus: "accepted" }) : "") +
           (f.status !== "accepted" && f.direction === "incoming"
             ? '<button class="btn primary" data-friend-accept="' + f.id + '">同意</button>' : "") +
           '<button class="btn ghost" data-friend-remove="' + f.id + '">' +
           (f.status === "accepted" ? "删除" : "取消") + '</button></div>';
       }).join("");
       panel.innerHTML = '<div class="setup-title">好友</div>' +
-        (rows || '<div class="dim" style="padding:6px 0">还没有好友，输入用户名添加。</div>') +
-        '<div style="display:flex;gap:8px;margin-top:10px">' +
-        '<input class="input" id="friendName" placeholder="输入用户名或 6 位 UID" />' +
-        '<button class="btn" id="friendAddBtn" style="flex:0 0 auto">添加好友</button></div>';
-      el("friendAddBtn").addEventListener("click", function () {
-        var name = el("friendName").value.trim();
-        if (!name) { return; }
-        Cloud.api("/api/friends", "POST", { action: "add", username: name }).then(function (r) {
-          UI.toast(r.ok ? "好友申请已发送" : (r.error || "添加失败"));
-          if (r.ok) { renderFriends(); }
+        '<div style="display:flex;gap:8px;margin:10px 0">' +
+        '<input class="input" id="userSearchInput" placeholder="搜索用户名 / 昵称 / UID" />' +
+        '<button class="btn primary" id="userSearchBtn" style="flex:0 0 auto">搜索</button></div>' +
+        '<div id="userSearchResults"></div>' +
+        (rows || '<div class="dim" style="padding:6px 0">还没有好友，先搜索添加。</div>');
+      function doSearch() {
+        var q = el("userSearchInput").value.trim();
+        if (!q) { return; }
+        Cloud.api("/api/users/search?q=" + encodeURIComponent(q)).then(function (r) {
+          var box = el("userSearchResults");
+          if (!r.ok || !(r.users || []).length) {
+            box.innerHTML = '<div class="dim" style="padding:6px 0">没找到这个用户。</div>';
+            return;
+          }
+          box.innerHTML = r.users.map(function (u) {
+            return '<div style="display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap">' +
+              '<span style="flex:1;min-width:160px"><strong>' + esc(u.nickname) + '</strong> @' + esc(u.username) +
+              ' <span class="dim">UID ' + esc(u.uid) + ' · ELO ' + u.elo + '</span> ' + onlineDot(u.online) + '</span>' +
+              userActions(u) + '</div>';
+          }).join("");
+          bindUserActions(box);
         });
-      });
+      }
+      el("userSearchBtn").addEventListener("click", doSearch);
+      el("userSearchInput").addEventListener("keydown", function (e) { if (e.key === "Enter") { doSearch(); } });
+      bindUserActions(panel);
       UI.qsa("[data-friend-accept]", panel).forEach(function (b) {
         b.addEventListener("click", function () {
           Cloud.api("/api/friends", "POST", { action: "accept", id: Number(b.getAttribute("data-friend-accept")) })
             .then(renderFriends);
-        });
-      });
-      UI.qsa("[data-friend-challenge]", panel).forEach(function (b) {
-        b.addEventListener("click", function () {
-          Cloud.api("/api/rooms", "POST", { side: "white", timeMinutes: 0, isPublic: false })
-            .then(function (r) {
-              if (!r.ok) { UI.toast(r.error || "创建房间失败"); return; }
-              return Cloud.api("/api/friends", "POST", {
-                action: "challenge",
-                userId: Number(b.getAttribute("data-friend-challenge")),
-                code: r.room.code
-              }).then(function () {
-                UI.toast("挑战已发送，邀请码 " + r.room.code);
-                enterRoom(r.room);
-              });
-            });
         });
       });
       UI.qsa("[data-friend-remove]", panel).forEach(function (b) {
@@ -2152,6 +2235,11 @@
         { id: "zh", label: "中文" }, { id: "en", label: "English" }
       ], (window.I18n && I18n.lang) || "zh") + "</div>" +
       "</div></div>" +
+      '<div class="panel"><div class="sec"><h3>隐私</h3>' +
+      '<label style="display:flex;gap:8px;align-items:center;padding:6px 0">' +
+      '<input type="checkbox" id="setShowOnline" ' +
+      (localStorage.getItem("ykx-chess.showOnline") === "0" ? "" : "checked") +
+      ' /> 显示我的在线状态</label></div></div>' +
       '<div class="panel"><div class="sec"><h3>外观</h3>' +
       UI.toggleRow("setDark", "深色模式", "深色界面，适合夜间", s.darkMode) +
       UI.toggleRow("setMotion", "动画", "界面过渡动画", s.animationsEnabled) +
@@ -2196,6 +2284,18 @@
       '<p class="dim">素材授权见仓库 ATTRIBUTIONS.md；代码采用 MIT 许可证。</p>' +
       "</div></div>";
     hydrate();
+    var onlineToggle = el("setShowOnline");
+    if (onlineToggle) {
+      onlineToggle.addEventListener("change", function () {
+        localStorage.setItem("ykx-chess.showOnline", onlineToggle.checked ? "1" : "0");
+        if (window.Cloud && Cloud.loggedIn) {
+          Cloud.api("/api/me/online-visibility", "POST", { show: onlineToggle.checked })
+            .then(function (r) { UI.toast(r.ok ? "在线状态设置已保存" : "保存失败"); });
+        } else {
+          UI.toast("登录云端账号后生效");
+        }
+      });
+    }
     bindSettings();
   }
 

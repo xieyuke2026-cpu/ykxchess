@@ -1535,7 +1535,8 @@ async function handleFriends(db, request) {
   if (!user) return fail(401, "登录已过期，请重新登录");
   if (request.method === "GET") {
     const rows = await db.prepare(
-      "SELECT f.id, f.status, f.user_id, f.friend_id, u.username, u.nickname, u.role, u.member, u.elo, u.uid " +
+      "SELECT f.id, f.status, f.user_id, f.friend_id, u.username, u.nickname, u.role, u.member, u.elo, u.uid, u.show_online, " +
+      "(SELECT MAX(last_seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen_at " +
       "FROM friends f JOIN users u ON u.id = CASE WHEN f.user_id = ? THEN f.friend_id ELSE f.user_id END " +
       "WHERE f.user_id = ? OR f.friend_id = ? ORDER BY f.created_at DESC"
     ).bind(user.id, user.id, user.id).all();
@@ -1544,7 +1545,7 @@ async function handleFriends(db, request) {
       direction: r.user_id === user.id ? "outgoing" : "incoming",
       userId: r.user_id === user.id ? r.friend_id : r.user_id,
       username: r.username, nickname: r.nickname, role: r.role,
-      member: Boolean(r.member), elo: r.role === "developer" ? 676767 : r.elo, uid: r.uid || "",
+      member: Boolean(r.member), elo: r.role === "developer" ? 676767 : r.elo, uid: r.uid || "", online: r.show_online === 0 ? null : Boolean(r.last_seen_at && Date.now() - r.last_seen_at < 180000),
     }));
     return json({ ok: true, friends: list });
   }
@@ -1739,6 +1740,63 @@ export async function onRequest(context) {
     if (path === "/api/matchmaking" && request.method === "POST") return await handleMatchmaking(env.DB, request);
     if (path === "/api/leaderboard" && request.method === "GET") return await handleLeaderboard(env.DB, request);
     if (path === "/api/friends") return await handleFriends(env.DB, request);
+    if (path === "/api/users/search" && request.method === "GET") {
+      const user = await authUser(env.DB, request);
+      if (!user) return fail(401, "登录已过期，请重新登录");
+      const q = (new URL(request.url).searchParams.get("q") || "").trim();
+      if (!q) return json({ ok: true, users: [] });
+      const like = "%" + q.toLowerCase() + "%";
+      const rows = await env.DB.prepare(
+        "SELECT u.id, u.uid, u.username, u.nickname, u.role, u.member, u.elo, u.show_online, " +
+        "(SELECT MAX(last_seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen_at, " +
+        "(SELECT status FROM friends f WHERE (f.user_id = ? AND f.friend_id = u.id) OR (f.user_id = u.id AND f.friend_id = ?)) AS friend_status " +
+        "FROM users u WHERE u.banned = 0 AND u.id != ? AND " +
+        "(u.uid = ? OR u.username_lower LIKE ? OR LOWER(u.nickname) LIKE ?) LIMIT 20"
+      ).bind(user.id, user.id, user.id, q, like, like).all();
+      const now = Date.now();
+      return json({ ok: true, users: (rows.results || []).map((r) => ({
+        id: r.id, uid: r.uid || "", username: r.username, nickname: r.nickname,
+        role: r.role || "user", member: Boolean(r.member),
+        elo: r.role === "developer" ? DEV_ELO : (r.elo || 1200),
+        online: r.show_online === 0 ? null : Boolean(r.last_seen_at && now - r.last_seen_at < 180000),
+        friendStatus: r.friend_status || null,
+      })) });
+    }
+    if (path === "/api/me/online-visibility" && request.method === "POST") {
+      const user = await authUser(env.DB, request);
+      if (!user) return fail(401, "登录已过期，请重新登录");
+      const body = (await readJson(request)) || {};
+      await env.DB.prepare("UPDATE users SET show_online = ? WHERE id = ?")
+        .bind(body.show === false ? 0 : 1, user.id).run();
+      return json({ ok: true, show: body.show !== false });
+    }
+    if (path.startsWith("/api/dms/")) {
+      const user = await authUser(env.DB, request);
+      if (!user) return fail(401, "登录已过期，请重新登录");
+      const otherId = Number(path.slice("/api/dms/".length));
+      if (!otherId || otherId === user.id) return fail(400, "参数不完整");
+      if (request.method === "GET") {
+        const rows = await env.DB.prepare(
+          "SELECT id, from_id, body, created_at FROM dms WHERE " +
+          "(from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?) " +
+          "ORDER BY created_at DESC LIMIT 50"
+        ).bind(user.id, otherId, otherId, user.id).all();
+        await env.DB.prepare("UPDATE dms SET is_read = 1 WHERE from_id = ? AND to_id = ?")
+          .bind(otherId, user.id).run().catch(() => {});
+        return json({ ok: true, messages: (rows.results || []).reverse()
+          .map((m) => ({ id: m.id, mine: m.from_id === user.id, body: m.body, createdAt: m.created_at })) });
+      }
+      if (request.method === "POST") {
+        const body = (await readJson(request)) || {};
+        const text = String(body.body || "").trim().slice(0, 500);
+        if (!text) return fail(400, "消息不能为空");
+        if (chatViolation(text)) return fail(400, "消息未通过审查（包含违规内容）");
+        await env.DB.prepare("INSERT INTO dms (from_id, to_id, body, created_at) VALUES (?, ?, ?, ?)")
+          .bind(user.id, otherId, text, Date.now()).run();
+        await notify(env.DB, otherId, "dm", "新私聊消息", user.nickname + "：" + text.slice(0, 60));
+        return json({ ok: true });
+      }
+    }
     if (path === "/api/report" && request.method === "POST") return await handleReport(env.DB, request);
     if (path === "/api/admin/reports") return await handleAdminReports(env.DB, request);
     if (path === "/api/member/apply" && request.method === "POST") return await handleMemberApply(env.DB, request);

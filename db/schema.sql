@@ -155,3 +155,4 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   created_at INTEGER NOT NULL
 );
 -- users.uid: 6-digit unique public UID (ALTER TABLE users ADD COLUMN uid TEXT; CREATE UNIQUE INDEX idx_users_uid ON users(uid);)
+-- users.show_online INTEGER DEFAULT 1; dms(id,from_id,to_id,body,is_read,created_at)
