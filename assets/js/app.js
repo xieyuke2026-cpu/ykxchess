@@ -1429,17 +1429,23 @@
         "</div>";
     }).join("");
   }
-  function bindTitleButtons(box, rerender) {
-    UI.qsa("[data-title-equip]", box).forEach(function (b) {
-      b.addEventListener("click", function () {
-        var key = b.getAttribute("data-title-equip");
-        Cloud.api("/api/me/title", "POST", { titleKey: key || null }).then(function (r) {
-          UI.toast(r.ok ? (key ? "头衔已装备" : "头衔已拆卸") : (r.error || "操作失败"));
-          if (r.ok) rerender();
-        }).catch(function () { UI.toast("连不上服务器"); });
-      });
+  var titleRerender = null;
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest ? e.target.closest("[data-title-equip]") : null;
+    if (!b || b.disabled) return;
+    var key = b.getAttribute("data-title-equip");
+    b.disabled = true;
+    b.textContent = "处理中…";
+    Cloud.api("/api/me/title", "POST", { titleKey: key || null }).then(function (r) {
+      UI.toast(r.ok ? (key ? "头衔已装备" : "头衔已拆卸") : (r.error || "操作失败"));
+      if (r.ok && titleRerender) titleRerender();
+      else { b.disabled = false; b.textContent = key ? "装备" : "拆卸"; }
+    }).catch(function () {
+      UI.toast("连不上服务器");
+      b.disabled = false; b.textContent = key ? "装备" : "拆卸";
     });
-  }
+  });
+  function bindTitleButtons(box, rerender) { titleRerender = rerender; }
   function renderTitleBox() {
     var box = el("titleBox");
     if (!box || !window.Cloud || !Cloud.loggedIn) return;
@@ -2876,7 +2882,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.24.0";
+      var APP_VERSION = "1.24.1";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.appVersion && (function () {
