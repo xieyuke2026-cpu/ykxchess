@@ -1,5 +1,5 @@
 // ykx-chess service worker: cache-first for static assets, network for API
-const CACHE = "ykx-chess-v1";
+const CACHE = "ykx-chess-v2";
 const CORE = [".", "index.html", "assets/css/app.css", "manifest.webmanifest",
   "assets/icons/icon-192.png", "assets/icons/icon-512.png"];
 self.addEventListener("install", (e) => {
