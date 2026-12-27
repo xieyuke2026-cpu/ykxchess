@@ -9,8 +9,9 @@
 
 > A dependency-free, browser-based chess app with a hand-written engine and
 > a self-trained NNUE evaluation: play vs AI (5 levels) or a friend, train
-> basic endgames, review games with engine analysis, and import/export
-> FEN & PGN. Everything runs locally.
+> basic endgames, solve daily puzzles with streaks, review games with
+> engine analysis, and import/export FEN & PGN. Online play, friends,
+> messages and limited-time events included. Everything runs locally.
 
 ## 功能
 
@@ -19,9 +20,9 @@
 - **中文 / English 双语**：首次进入先选语言，再可选注册；设置里可切换
 - **联机对战**：邀请码房间 / 公开大厅 / 自动匹配真人对弈（需云端账号），服务器校验走子，支持棋钟、认输、求和、再来一局、房间聊天（带审查）与观战
 - **联机 ELO 与会员**：总榜/日榜/周榜、会员申请（前 5%）与开发者审批、定时会员，会员/开发者专属标识与更高上限
-- **好友与私聊**：搜索用户（用户名/昵称/UID）添加好友、发起对战/聊天/举报，在线状态可隐藏，好友上线推送
+- **好友与私聊**：搜索用户（用户名/昵称/UID）添加好友、发起对战/聊天/举报，在线状态可隐藏，好友上线推送；私信收件箱显示会话与未读数
 - **公告页**：版本更新、维护通知、活动通知与反馈方式
-- **活动与头衔**：限时活动领会员天数与专属头衔，头衔可装备/拆卸并在排行榜、好友与搜索中显示
+- **活动与头衔**：早鸟、社区意见、邀请好友、每日打卡等限时活动领会员天数与专属头衔，头衔可装备/拆卸并在排行榜、好友与搜索中显示；注册时可填写邀请人 UID
 - **通知中心**：封禁/禁言/会员变动等站内通知 + Web Push 推送，维护模式与定时维护（前端自动提示）
 - **残局训练**：单后对单王（KQK）、单车对单王（KRK）、双象对单王（KBBK），引擎以最优走法应招
 - **自研引擎**：Negamax + Alpha-Beta 剪枝、迭代加深、换位表、空着裁剪、LMR、杀手/历史启发、PeSTO 风格评估、开局库、残局知识，运行在 Web Worker 里不阻塞界面。算法细节见 [docs/ai-algorithm.md](docs/ai-algorithm.md)

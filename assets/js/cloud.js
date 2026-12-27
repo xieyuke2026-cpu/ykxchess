@@ -214,13 +214,13 @@
     });
   }
 
-  function register(username, password, confirm, nickname) {
+  function register(username, password, confirm, nickname, inviteUid) {
     if (password !== confirm) {
       return Promise.resolve({ ok: false, error: "两次输入的密码不一致" });
     }
     return request("/api/auth/register", {
       method: "POST",
-      body: { username: username, password: password, nickname: nickname }
+      body: { username: username, password: password, nickname: nickname, inviteUid: inviteUid || "" }
     }).then(function (data) {
       if (!data.ok) { return { ok: false, error: data.error || "注册失败" }; }
       return adoptSession(data);

@@ -252,6 +252,15 @@ async function handleRegister(db, request) {
     return fail(409, "该用户名已被注册");
   }
   const userId = inserted.meta.last_row_id;
+  const inviteUid = String(body.inviteUid || "").trim();
+  if (/^\d{6}$/.test(inviteUid)) {
+    try {
+      const inviter = await db.prepare("SELECT id FROM users WHERE uid = ?").bind(inviteUid).first();
+      if (inviter && inviter.id !== userId) {
+        await db.prepare("UPDATE users SET invited_by = ? WHERE id = ?").bind(inviter.id, userId).run();
+      }
+    } catch (e) { /* 邀请人无效则忽略 */ }
+  }
   const token = await createSession(db, userId);
   return json({
     ok: true,
@@ -1784,12 +1793,16 @@ async function handleAdminMaintenance(db, request) {
 const TITLES = {
   early_bird: "早起的棋手有兵吃！",
   community: "社区贡献达人",
+  invite: "棋友召集人",
+  checkin: "天天见",
   member: "会员",
   developer: "开发者",
 };
 const ACTIVITY_DEFAULTS = {
   early: { enabled: true, start: Date.UTC(2026, 11, 26, 16, 0, 0), end: Date.UTC(2027, 0, 17, 15, 59, 59) },
   community: { enabled: true, start: Date.UTC(2026, 11, 26, 16, 0, 0), end: Date.UTC(2027, 0, 17, 15, 59, 59) },
+  invite: { enabled: true, start: Date.UTC(2026, 11, 26, 16, 0, 0), end: Date.UTC(2027, 0, 17, 15, 59, 59) },
+  checkin: { enabled: true, start: Date.UTC(2026, 11, 26, 16, 0, 0), end: Date.UTC(2027, 0, 17, 15, 59, 59) },
 };
 
 function displayTitle(row) {
@@ -1809,6 +1822,11 @@ async function ensureActivitySchema(db) {
     "CREATE TABLE IF NOT EXISTS user_puzzle_done (user_id INTEGER NOT NULL, puzzle_idx INTEGER NOT NULL, UNIQUE(user_id, puzzle_idx))",
     "CREATE TABLE IF NOT EXISTS suggestions (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL)",
     "ALTER TABLE users ADD COLUMN equipped_title TEXT",
+    "ALTER TABLE users ADD COLUMN invited_by INTEGER",
+    "ALTER TABLE activity_progress ADD COLUMN claimed_invite INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE activity_progress ADD COLUMN claimed_checkin INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE activity_progress ADD COLUMN checkin_streak INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE activity_progress ADD COLUMN checkin_last TEXT",
     "CREATE TABLE IF NOT EXISTS nnue_usage (user_id INTEGER NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, UNIQUE(user_id, day))",
   ];
   for (const sql of stmts) {
@@ -1823,7 +1841,7 @@ async function getActivityConfig(db) {
     const row = await db.prepare("SELECT value FROM settings WHERE key = 'activities'").first();
     const parsed = row ? JSON.parse(row.value) : null;
     if (parsed) {
-      for (const k of ["early", "community"]) {
+      for (const k of ["early", "community", "invite", "checkin"]) {
         if (parsed[k]) {
           if (typeof parsed[k].enabled === "boolean") cfg[k].enabled = parsed[k].enabled;
           if (Number(parsed[k].start)) cfg[k].start = Number(parsed[k].start);
@@ -1844,7 +1862,8 @@ async function loadProgress(db, userId) {
   await db.prepare("INSERT OR IGNORE INTO activity_progress (user_id) VALUES (?)").bind(userId).run();
   const row = await db.prepare("SELECT * FROM activity_progress WHERE user_id = ?").bind(userId).first();
   return row || { user_id: userId, ai_games: 0, puzzles: 0, online_games: 0,
-    claimed_early: 0, claimed_early_online: 0, claimed_community: 0 };
+    claimed_early: 0, claimed_early_online: 0, claimed_community: 0,
+    claimed_invite: 0, claimed_checkin: 0, checkin_streak: 0, checkin_last: null };
 }
 
 async function grantMemberDays(db, userId, days) {
@@ -1878,6 +1897,12 @@ async function activityState(db, user) {
   const owned = (titleRows.results || []).map((r) => ({ key: r.title_key, name: TITLES[r.title_key] || r.title_key, earnedAt: r.earned_at }));
   if (user.member) owned.push({ key: "member", name: TITLES.member });
   if (user.role === "developer") owned.push({ key: "developer", name: TITLES.developer });
+  let inviteCount = 0;
+  try {
+    const inv = await db.prepare("SELECT COUNT(*) AS n FROM users WHERE invited_by = ?")
+      .bind(user.id).first();
+    inviteCount = inv ? inv.n : 0;
+  } catch (e) { /* 列未建时为 0 */ }
   const oldUser = user.created_at < cfg.early.start;
   const registeredInWindow = user.created_at >= cfg.early.start && user.created_at <= cfg.early.end;
   return {
@@ -1890,7 +1915,13 @@ async function activityState(db, user) {
       early: Boolean(progress.claimed_early),
       earlyOnline: Boolean(progress.claimed_early_online),
       community: Boolean(progress.claimed_community),
+      invite: Boolean(progress.claimed_invite),
+      checkin: Boolean(progress.claimed_checkin),
     },
+    inviteCount,
+    checkinStreak: progress.checkin_streak || 0,
+    checkinLast: progress.checkin_last || null,
+    checkedInToday: progress.checkin_last === beijingDay(Date.now()),
     oldUser,
     canClaim: {
       early: activityOpen(cfg, "early") && !progress.claimed_early &&
@@ -1899,6 +1930,9 @@ async function activityState(db, user) {
         (oldUser || (progress.claimed_early && progress.online_games >= 1)),
       community: activityOpen(cfg, "community") && !progress.claimed_community &&
         suggestions.length >= 2 && validCount >= 1,
+      invite: activityOpen(cfg, "invite") && !progress.claimed_invite && inviteCount >= 1,
+      checkin: activityOpen(cfg, "checkin") && !progress.claimed_checkin &&
+        (progress.checkin_streak || 0) >= 7,
     },
     suggestions: suggestions.map((x) => ({ id: x.id, body: x.body, status: x.status, createdAt: x.created_at })),
     suggestionCounts: { total: suggestions.length, valid: validCount },
@@ -1951,7 +1985,7 @@ async function handleActivityClaim(db, request) {
   const body = (await readJson(request)) || {};
   const which = body.activity;
   const state = await activityState(db, user);
-  const col = { early: "claimed_early", earlyOnline: "claimed_early_online", community: "claimed_community" }[which];
+  const col = { early: "claimed_early", earlyOnline: "claimed_early_online", community: "claimed_community", invite: "claimed_invite", checkin: "claimed_checkin" }[which];
   if (!col) return fail(400, "未知活动");
   if (state.claimed[which]) return fail(409, "已经领取过了");
   if (!state.canClaim[which]) return fail(403, "还没达到领取条件");
@@ -1964,6 +1998,8 @@ async function handleActivityClaim(db, request) {
   if (which === "early") { days = 7; titleKey = "early_bird"; }
   if (which === "earlyOnline") { days = 3; }
   if (which === "community") { days = 7; titleKey = "community"; }
+  if (which === "invite") { days = 7; titleKey = "invite"; }
+  if (which === "checkin") { days = 7; titleKey = "checkin"; }
   const until = await grantMemberDays(db, user.id, days);
   if (titleKey) await grantTitle(db, user.id, titleKey);
   await notify(db, user.id, "activity", "活动奖励已到账",
@@ -1971,6 +2007,23 @@ async function handleActivityClaim(db, request) {
     (until ? "，会员有效期至 " + new Date(until).toISOString().slice(0, 10) : "（永久会员不变）"));
   await adminLog(db, user.username, "活动领取", which, days + " 天" + (titleKey ? " + " + titleKey : ""));
   return json({ ok: true, days, title: titleKey ? { key: titleKey, name: TITLES[titleKey] } : null, memberUntil: until });
+}
+
+async function handleActivityCheckin(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  const cfg = await getActivityConfig(db);
+  if (!activityOpen(cfg, "checkin")) return fail(403, "每日打卡活动未开启或已结束");
+  const progress = await loadProgress(db, user.id);
+  const today = beijingDay(Date.now());
+  const yesterday = beijingDay(Date.now() - 86400000);
+  if (progress.checkin_last === today) {
+    return json({ ok: true, checkedIn: true, already: true, streak: progress.checkin_streak || 0 });
+  }
+  const streak = progress.checkin_last === yesterday ? (progress.checkin_streak || 0) + 1 : 1;
+  await db.prepare("UPDATE activity_progress SET checkin_streak = ?, checkin_last = ? WHERE user_id = ?")
+    .bind(streak, today, user.id).run();
+  return json({ ok: true, checkedIn: true, already: false, streak });
 }
 
 async function handleActivitySuggest(db, request) {
@@ -2130,7 +2183,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.25.9", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.26.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
@@ -2193,6 +2246,7 @@ export async function onRequest(context) {
     if (path === "/api/activity/progress" && request.method === "POST") return await handleActivityProgress(env.DB, request);
     if (path === "/api/activity/claim" && request.method === "POST") return await handleActivityClaim(env.DB, request);
     if (path === "/api/activity/suggest" && request.method === "POST") return await handleActivitySuggest(env.DB, request);
+    if (path === "/api/activity/checkin" && request.method === "POST") return await handleActivityCheckin(env.DB, request);
     if (path === "/api/me/title" && request.method === "POST") return await handleEquipTitle(env.DB, request);
     if (path === "/api/nnue/quota" && request.method === "GET") return await handleNnueQuota(env.DB, request);
     if (path === "/api/nnue/use" && request.method === "POST") return await handleNnueUse(env.DB, request);
@@ -2228,6 +2282,29 @@ export async function onRequest(context) {
       await env.DB.prepare("UPDATE users SET show_online = ? WHERE id = ?")
         .bind(body.show === false ? 0 : 1, user.id).run();
       return json({ ok: true, show: body.show !== false });
+    }
+    if (path === "/api/dms" && request.method === "GET") {
+      const user = await authUser(env.DB, request);
+      if (!user) return fail(401, "登录已过期，请重新登录");
+      const rows = await env.DB.prepare(
+        "SELECT CASE WHEN from_id = ? THEN to_id ELSE from_id END AS other_id, " +
+        "MAX(created_at) AS last_at, " +
+        "SUM(CASE WHEN to_id = ? AND is_read = 0 THEN 1 ELSE 0 END) AS unread " +
+        "FROM dms WHERE from_id = ? OR to_id = ? GROUP BY other_id ORDER BY last_at DESC LIMIT 50"
+      ).bind(user.id, user.id, user.id, user.id).all();
+      const out = [];
+      for (const r of rows.results || []) {
+        const u = await env.DB.prepare(
+          "SELECT id, uid, username, nickname, role, member FROM users WHERE id = ?"
+        ).bind(r.other_id).first();
+        const last = await env.DB.prepare(
+          "SELECT body, from_id FROM dms WHERE (from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?) ORDER BY created_at DESC LIMIT 1"
+        ).bind(user.id, r.other_id, r.other_id, user.id).first();
+        if (u) out.push({ userId: u.id, uid: u.uid, username: u.username, nickname: u.nickname,
+          role: u.role || "user", member: Boolean(u.member), unread: r.unread || 0,
+          lastAt: r.last_at, lastBody: last ? last.body : "", lastMine: last ? last.from_id === user.id : false });
+      }
+      return json({ ok: true, inbox: out });
     }
     if (path.startsWith("/api/dms/")) {
       const user = await authUser(env.DB, request);

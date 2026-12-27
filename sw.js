@@ -1,5 +1,5 @@
 // cache-first for static assets (instant open), network for API
-const CACHE = "ykx-chess-v14";
+const CACHE = "ykx-chess-v15";
 const CORE = [".", "index.html", "assets/css/app.css", "manifest.webmanifest",
   "assets/icons/icon-192.png", "assets/icons/icon-512.png"];
 self.addEventListener("install", (e) => {

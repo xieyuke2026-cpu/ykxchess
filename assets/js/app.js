@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.25.9";
+  window.__APP_VERSION = "1.26.0";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -251,6 +251,9 @@
       }
     }
     if (g.puzzleIdx !== undefined && result === "1-0") {
+      if (typeof PUZZLES !== "undefined" && PUZZLES[g.puzzleIdx] === dailyPuzzle()) {
+        recordPuzzleStreak();
+      }
       try {
         var solved = JSON.parse(localStorage.getItem("ykx-chess.puzzleSolved") || "[]");
         if (solved.indexOf(g.puzzleIdx) < 0) {
@@ -1578,6 +1581,10 @@
         '<p class="dim" style="line-height:1.8">活动期间注册账号，完成 3 场 AI 对局 + 5 道不同谜题，领 7 天会员和头衔「早起的棋手有兵吃！」；再完成 1 场联机对局，再领 3 天会员。老用户自动完成，可直接领取。</p>' +
         '<div class="setup-title" style="margin-top:14px">社区意见收集</div>' +
         '<p class="dim" style="line-height:1.8">提交至少 2 条建议，其中至少 1 条被认定为有效（被采纳或指出真实问题），领 7 天会员和头衔「社区贡献达人」。</p>' +
+        '<div class="setup-title" style="margin-top:14px">邀请好友</div>' +
+        '<p class="dim" style="line-height:1.8">朋友注册时填写你的 UID，邀请满 1 人领 7 天会员和头衔「棋友召集人」。</p>' +
+        '<div class="setup-title" style="margin-top:14px">每日打卡</div>' +
+        '<p class="dim" style="line-height:1.8">连续打卡 7 天，领 7 天会员和头衔「天天见」。</p>' +
         '<button class="btn primary" data-route="account">登录后参加</button></div>';
       hydrate();
       return;
@@ -1615,6 +1622,19 @@
             }).join("") + "</div>"
           : "") +
         "</div>" +
+        '<div class="panel" style="margin-top:14px"><div class="setup-title">邀请好友</div>' +
+        '<p class="dim">' + fmt(d.config.invite.start) + " – " + fmt(d.config.invite.end) +
+        " · 朋友注册时填写你的 UID，邀请满 1 人领 7 天会员 + 头衔「棋友召集人」。</p>" +
+        '<p>我的邀请码（UID）：<strong>' + esc((window.Cloud && Cloud.state && Cloud.state.uid) || "—") + "</strong></p>" +
+        progressBar("已邀请人数", d.inviteCount || 0, 1) +
+        '<p style="margin-top:10px">' + claimBtn("invite", d.claimed.invite, d.canClaim.invite) + "</p></div>" +
+        '<div class="panel" style="margin-top:14px"><div class="setup-title">每日打卡</div>' +
+        '<p class="dim">' + fmt(d.config.checkin.start) + " – " + fmt(d.config.checkin.end) +
+        " · 连续打卡 7 天，领 7 天会员 + 头衔「天天见」。</p>" +
+        progressBar("连续打卡天数", d.checkinStreak || 0, 7) +
+        '<p style="margin-top:10px"><button class="btn" id="checkinBtn"' + (d.checkedInToday ? " disabled" : "") + ">" +
+        (d.checkedInToday ? "今日已打卡" : "今日打卡") + "</button> " +
+        claimBtn("checkin", d.claimed.checkin, d.canClaim.checkin) + "</p></div>" +
         '<div class="panel" style="margin-top:14px"><div class="setup-title">我的头衔</div>' +
         titleListHtml(d) + "</div>";
       UI.qsa("[data-claim]", panel).forEach(function (b) {
@@ -1626,6 +1646,14 @@
               renderActivities();
             }).catch(function () { UI.toast("连不上服务器"); renderActivities(); });
         });
+      });
+      var checkinBtn = el("checkinBtn");
+      if (checkinBtn) checkinBtn.addEventListener("click", function () {
+        checkinBtn.disabled = true;
+        Cloud.api("/api/activity/checkin", "POST", {}).then(function (r) {
+          UI.toast(r.ok ? "打卡成功，已连续 " + r.streak + " 天" : (r.error || "打卡失败"));
+          renderActivities();
+        }).catch(function () { UI.toast("连不上服务器"); renderActivities(); });
       });
       el("suggestBtn").addEventListener("click", function () {
         var text = el("suggestInput").value.trim();
@@ -1685,7 +1713,8 @@
           '<button class="btn ghost" data-friend-remove="' + f.id + '">' +
           (f.status === "accepted" ? "删除" : "取消") + '</button></div>';
       }).join("");
-      panel.innerHTML = '<div class="setup-title">好友</div>' +
+      panel.innerHTML = '<div class="setup-title">私信</div><div id="dmInbox"><p class="dim">加载中…</p></div>' +
+        '<div class="setup-title" style="margin-top:16px">好友</div>' +
         '<div style="display:flex;gap:8px;margin:10px 0">' +
         '<input class="input" id="userSearchInput" placeholder="搜索用户名 / 昵称 / UID" />' +
         '<button class="btn primary" id="userSearchBtn" style="flex:0 0 auto">搜索</button></div>' +
@@ -1712,6 +1741,27 @@
       el("userSearchBtn").addEventListener("click", doSearch);
       el("userSearchInput").addEventListener("keydown", function (e) { if (e.key === "Enter") { doSearch(); } });
       bindUserActions(panel);
+      Cloud.api("/api/dms").then(function (r) {
+        var box = el("dmInbox");
+        if (!box) return;
+        var list = (r && r.inbox) || [];
+        if (!list.length) { box.innerHTML = '<p class="dim">还没有私信，去好友列表点「聊天」开始。</p>'; return; }
+        box.innerHTML = list.map(function (m) {
+          return '<button class="entry-card" data-inbox-chat="' + m.userId + '" data-inbox-name="' + esc(m.nickname) + '" style="display:block;width:100%;text-align:left;margin-bottom:8px">' +
+            '<span style="display:flex;gap:8px;align-items:center"><strong>' + esc(m.nickname) + '</strong>' +
+            badgeHtml(m.role, m.member, null) +
+            (m.unread ? '<span class="badge" style="background:#d93025;color:#fff;border-radius:999px;padding:0 7px">' + m.unread + '</span>' : "") +
+            '<span class="dim" style="margin-left:auto">' + new Date(m.lastAt).toLocaleDateString() + '</span></span>' +
+            '<span class="dim" style="display:block;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
+            (m.lastMine ? "我：" : "") + esc(m.lastBody) + '</span></button>';
+        }).join("");
+        UI.qsa("[data-inbox-chat]", box).forEach(function (b) {
+          b.addEventListener("click", function () {
+            openDm(Number(b.getAttribute("data-inbox-chat")), b.getAttribute("data-inbox-name"));
+          });
+        });
+        hydrate();
+      }).catch(function () { var box = el("dmInbox"); if (box) box.innerHTML = ""; });
       UI.qsa("[data-friend-accept]", panel).forEach(function (b) {
         b.addEventListener("click", function () {
           Cloud.api("/api/friends", "POST", { action: "accept", id: Number(b.getAttribute("data-friend-accept")) })
@@ -1728,6 +1778,25 @@
   }
 
   var PUZZLES = [{"fen":"6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/Q3K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/1R2K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/1Q2K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/2R1K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/2Q1K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/3RK3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/3QK3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/K3R3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/K3Q3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/4K2Q w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/R3K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/Q3K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/1R2K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/1Q2K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/2R1K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/2Q1K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/3RK3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/3QK3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/K3R3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/K3Q3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/4KR2 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/4KQ2 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/2R1K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/2Q1K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/3RK3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/3QK3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/K3R3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/K3Q3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4KR2 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4KQ2 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4K1R1 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4K1Q1 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4K2R w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4K2Q w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/Q3K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/3RK3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/3QK3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/K3R3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/K3Q3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4KR2 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4KQ2 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4K1R1 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4K1Q1 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4K2R w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4K2Q w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 0 1","title":"学者将杀","hint":"后吃 f7","level":1},{"fen":"7k/5Qpp/8/8/8/8/8/6K1 w - - 0 1","title":"后闷杀","hint":"后到 g7","level":2},{"fen":"6k1/5ppp/8/8/8/8/8/3Q2K1 w - - 0 1","title":"后底线","hint":"后到 d8","level":1}];
+  function puzzleStreakState() {
+    var st = { last: null, streak: 0, best: 0 };
+    try { st = JSON.parse(localStorage.getItem("ykx-chess.puzzleStreak") || "null") || st; } catch (e) { }
+    return st;
+  }
+  function puzzleDayKey(offsetDays) {
+    var d = new Date(Date.now() + (offsetDays || 0) * 86400000);
+    return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+  }
+  function recordPuzzleStreak() {
+    var st = puzzleStreakState();
+    var today = puzzleDayKey(0);
+    if (st.last === today) return st;
+    st.streak = st.last === puzzleDayKey(-1) ? (st.streak || 0) + 1 : 1;
+    st.last = today;
+    st.best = Math.max(st.best || 0, st.streak);
+    try { localStorage.setItem("ykx-chess.puzzleStreak", JSON.stringify(st)); } catch (e) { }
+    return st;
+  }
   function dailyPuzzle() {
     var d = new Date();
     var seed = d.getFullYear() * 372 + (d.getMonth() + 1) * 31 + d.getDate();
@@ -1747,7 +1816,11 @@
     var daily = dailyPuzzle();
     var solved = [];
     try { solved = JSON.parse(localStorage.getItem("ykx-chess.puzzleSolved") || "[]"); } catch (e) { }
-    box.innerHTML = PUZZLES.map(function (p, i) {
+    var streak = puzzleStreakState();
+    var streakNow = (streak.last === puzzleDayKey(0) || streak.last === puzzleDayKey(-1)) ? streak.streak : 0;
+    box.innerHTML = '<p style="grid-column:1/-1;font-weight:700">🔥 连胜 ' + streakNow +
+      ' 天 · 最佳 ' + (streak.best || 0) + ' 天</p>' +
+      PUZZLES.map(function (p, i) {
       return '<button class="entry-card" data-puzzle="' + i + '">' +
         '<span class="entry-top"><span class="entry-ico">' + icon("puzzle") + '</span>' +
         '<span class="entry-tag">' + (solved.indexOf(i) >= 0 ? "✓ 已通过" : p === daily ? "今日谜题" : "难度 " + p.level) + '</span></span>' +
@@ -2858,6 +2931,8 @@
       '<input class="input" id="authPass" type="password" autocomplete="current-password" placeholder="至少 4 位" /></div>' +
       '<div class="field" id="authConfirmField" hidden><div class="field-label">确认密码</div>' +
       '<input class="input" id="authConfirm" type="password" autocomplete="new-password" /></div>' +
+      '<div class="field" id="authInviteField" hidden><div class="field-label">邀请人 UID（可选）</div>' +
+      '<input class="input" id="authInvite" inputmode="numeric" maxlength="6" placeholder="6 位 UID" /></div>' +
       '<button class="btn primary block lg" id="authSubmit">登录</button>' +
       '<p class="dim" id="authNote" style="margin-top:10px">正在检测云端后端…</p>' +
       "</div>";
@@ -2869,6 +2944,7 @@
       el("authTabRegister").classList.toggle("active", mode === "register");
       el("authNickField").hidden = mode !== "register";
       el("authConfirmField").hidden = mode !== "register";
+      el("authInviteField").hidden = mode !== "register";
       el("authSubmit").textContent = mode === "login" ? "登录" : "注册并登录";
       el("authMsg").innerHTML = "";
     }
@@ -2914,7 +2990,7 @@
           if (!available) { finish(local()); return; }
           var pending = mode === "login"
             ? Cloud.login(username, password)
-            : Cloud.register(username, password, confirm, nickname);
+            : Cloud.register(username, password, confirm, nickname, el("authInvite") ? el("authInvite").value.trim() : "");
           pending.then(finish);
         });
       } else {
