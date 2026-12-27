@@ -25,6 +25,7 @@
     { id: "home", label: "首页", ico: "house" },
     { id: "game", label: "对局", ico: "swords" },
     { id: "online", label: "联机对战", ico: "zap" },
+    { id: "puzzle", label: "谜题题库", ico: "puzzle" },
     { id: "endgame", label: "残局训练", ico: "target" },
     { id: "aiinfo", label: "AI 算法说明", ico: "brain" },
     { id: "aitest", label: "AI 测试台", ico: "flask-conical" },
@@ -415,6 +416,7 @@
     if (route !== "game") { stopOnlinePoll(); }
     if (route === "game") { renderGame(); }
     if (route === "endgame") { renderEndgame(); }
+    if (route === "puzzle") { renderPuzzles(); }
     if (route === "aiinfo") { renderAiInfo(); }
     if (route === "aitest") { renderAiTest(); }
     if (route === "settings") { renderSettings(); }
@@ -439,7 +441,7 @@
       { route: "game", mode: "pve", ico: "cpu", title: "人机对战", tag: difficultyLabel(settings().difficulty), desc: "五档难度 AI，开局库与残局知识加持。" },
       { route: "game", mode: "pvp", ico: "users", title: "双人对战", tag: "同屏", desc: "两个人轮流在同一块棋盘上走子。" },
       { route: "online", ico: "zap", title: "联机对战", tag: "邀请码", desc: "创建房间发邀请码，和朋友真人对弈。" },
-      { route: "puzzle", ico: "puzzle", title: "每日谜题", tag: "一步杀", desc: "每天一道将杀谜题，点开即下。" },
+      { route: "puzzle", ico: "puzzle", title: "谜题题库", tag: "每日一题", desc: "将杀谜题题库，每天一道，也可以随便刷。" },
       { route: "endgame", ico: "target", title: "残局训练", tag: "KQK / KRK / KBBK", desc: "经典基础残局，引擎最优应招。" },
       { route: "aitest", ico: "flask-conical", title: "AI 测试台", tag: "perft / FEN", desc: "装载局面、跑搜索、做引擎自测。" },
       { route: "aiinfo", ico: "brain", title: "AI 算法说明", tag: "原理", desc: "搜索、评估、开局库与难度设计。" },
@@ -457,7 +459,7 @@
     UI.qsa("[data-home-card]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         var c = cards[Number(btn.getAttribute("data-home-card"))];
-        if (c.route === "puzzle") { startPuzzle(); return; }
+        
         if (c.mode) {
           S.setup.mode = c.mode;
           go("setup");
@@ -1290,25 +1292,34 @@
     }).catch(function () {});
   }
 
-  var PUZZLES = [
-    { fen: "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1", title: "底线杀", hint: "车到第八横线" },
-    { fen: "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 0 1", title: "学者将杀", hint: "后吃 f7" },
-    { fen: "6k1/6pp/8/8/8/8/6PP/3Q2K1 w - - 0 1", title: "后底线", hint: "后到 d8" },
-    { fen: "7k/6pp/8/8/8/8/6PP/3Q3K w - - 0 1", title: "角落王", hint: "后到 d8" },
-    { fen: "6k1/5p1p/6p1/8/8/8/5PPP/4Q1K1 w - - 0 1", title: "后入侵", hint: "后到 e8" },
-    { fen: "2k5/pp6/8/8/8/8/PP6/2K1Q3 w - - 0 1", title: "后封王", hint: "后到 e8" },
-    { fen: "6k1/pp3ppp/8/8/8/8/PP3PPP/3R2K1 w - - 0 1", title: "车底线", hint: "车到 d8" }
-  ];
+  var PUZZLES = [{"fen":"6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/Q3K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/1R2K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/1Q2K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/2R1K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/2Q1K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/3RK3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/3QK3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/K3R3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/K3Q3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/4K2Q w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/R3K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/Q3K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/1R2K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/1Q2K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/2R1K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/2Q1K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/3RK3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/3QK3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/K3R3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/K3Q3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/4KR2 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/4KQ2 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/2R1K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/2Q1K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/3RK3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/3QK3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/K3R3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/K3Q3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4KR2 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4KQ2 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4K1R1 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4K1Q1 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4K2R w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4K2Q w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/Q3K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/3RK3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/3QK3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/K3R3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/K3Q3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4KR2 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4KQ2 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4K1R1 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4K1Q1 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4K2R w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4K2Q w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 0 1","title":"学者将杀","hint":"后吃 f7","level":1},{"fen":"7k/5Qpp/8/8/8/8/8/6K1 w - - 0 1","title":"后闷杀","hint":"后到 g7","level":2},{"fen":"6k1/5ppp/8/8/8/8/8/3Q2K1 w - - 0 1","title":"后底线","hint":"后到 d8","level":1}];
   function dailyPuzzle() {
     var d = new Date();
     var seed = d.getFullYear() * 372 + (d.getMonth() + 1) * 31 + d.getDate();
     return PUZZLES[seed % PUZZLES.length];
   }
-  function startPuzzle() {
-    var p = dailyPuzzle();
+  function startPuzzle(idx) {
+    var p = idx !== undefined ? PUZZLES[idx] : dailyPuzzle();
     newGame({ mode: "pve", fen: p.fen, side: "white", difficulty: 4, timeMinutes: 0 });
     go("game");
-    UI.toast("每日谜题：" + p.title + "，白方一步将杀（提示：" + p.hint + "）");
+    UI.toast("谜题：" + p.title + "，白方一步将杀（提示：" + p.hint + "）");
+  }
+
+  function renderPuzzles() {
+    var box = el("puzzleList");
+    if (!box) { return; }
+    var daily = dailyPuzzle();
+    box.innerHTML = PUZZLES.map(function (p, i) {
+      return '<button class="entry-card" data-puzzle="' + i + '">' +
+        '<span class="entry-top"><span class="entry-ico">' + icon("puzzle") + '</span>' +
+        '<span class="entry-tag">' + (p === daily ? "今日谜题" : "难度 " + p.level) + '</span></span>' +
+        '<span class="entry-title">第 ' + (i + 1) + ' 题 · ' + esc(p.title) + '</span>' +
+        '<span class="entry-desc">白方一步将杀</span></button>';
+    }).join("");
+    UI.qsa("[data-puzzle]", box).forEach(function (b) {
+      b.addEventListener("click", function () { startPuzzle(Number(b.getAttribute("data-puzzle"))); });
+    });
+    hydrate();
   }
 
   function renderOnline() {
@@ -2495,7 +2506,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.20.0";
+      var APP_VERSION = "1.20.1";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.appVersion && (function () {
