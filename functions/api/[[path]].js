@@ -1622,7 +1622,8 @@ async function handleReport(db, request) {
   const body = (await readJson(request)) || {};
   const targetId = Number(body.targetId);
   const reason = String(body.reason || "").trim().slice(0, 200);
-  if (!targetId || targetId === user.id) return fail(400, "举报对象无效");
+  if (!targetId) return fail(400, "举报对象无效");
+  if (targetId === user.id) return fail(400, "不能举报自己");
   if (!reason) return fail(400, "请填写举报原因");
   const target = await db.prepare("SELECT id FROM users WHERE id = ?").bind(targetId).first();
   if (!target) return fail(404, "用户不存在");
@@ -1774,16 +1775,16 @@ export async function onRequest(context) {
         "SELECT u.id, u.uid, u.username, u.nickname, u.role, u.member, u.elo, u.show_online, " +
         "(SELECT MAX(last_seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen_at, " +
         "(SELECT status FROM friends f WHERE (f.user_id = ? AND f.friend_id = u.id) OR (f.user_id = u.id AND f.friend_id = ?)) AS friend_status " +
-        "FROM users u WHERE u.banned = 0 AND u.id != ? AND " +
+        "FROM users u WHERE u.banned = 0 AND " +
         "(u.uid = ? OR u.username_lower LIKE ? OR LOWER(u.nickname) LIKE ?) LIMIT 20"
-      ).bind(user.id, user.id, user.id, q, like, like).all();
+      ).bind(user.id, user.id, q, like, like).all();
       const now = Date.now();
       return json({ ok: true, users: (rows.results || []).map((r) => ({
         id: r.id, uid: r.uid || "", username: r.username, nickname: r.nickname,
         role: r.role || "user", member: Boolean(r.member),
         elo: r.role === "developer" ? DEV_ELO : (r.elo || 1200),
         online: r.show_online === 0 ? null : Boolean(r.last_seen_at && now - r.last_seen_at < 180000),
-        friendStatus: r.friend_status || null,
+        friendStatus: r.friend_status || null, isSelf: r.id === user.id,
       })) });
     }
     if (path === "/api/me/online-visibility" && request.method === "POST") {

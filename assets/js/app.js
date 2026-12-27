@@ -1285,6 +1285,7 @@
   }
 
   function userActions(u) {
+    if (u.isSelf) { return '<span class="dim">这是你自己</span>'; }
     var add = u.friendStatus === "accepted" ? ""
       : u.friendStatus === "pending" ? '<button class="btn ghost" disabled>已申请</button>'
       : '<button class="btn" data-user-add="' + esc(u.username) + '">加好友</button>';
