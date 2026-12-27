@@ -1327,9 +1327,9 @@ let lastEvalOverlay = null; let evalOverlayEnabled = false; const chessAI = (fun
     function hintGenerateReason(before, after, side) { const sign = side === "white" ? 1 : -1; const diff = (key) => Math.round((after[key] - before[key]) * sign); const dMat = diff("material"); const dPos = diff("position");
       const dPawn = diff("pawnStructure"); const dKing = diff("kingSafety"); const dInit = diff("initiative"); const reasons = [];
       if (dMat > 50) reasons.push(`吃子得 +${(dMat / 100).toFixed(1)} 兵`);
-      else if (dMat < -50) reasons.push(`损失 ${(Math.abs(dMat) / 100).toFixed(1)} 兵`);
-      if (dPos > 30) reasons.push("改善子力位置"); else if (dPos < -30) reasons.push("子力位置退步"); if (dPawn > 20) reasons.push("加强兵结构"); if (dKing > 30) reasons.push("提升王安全"); else if (dKing < -30) reasons.push("王安全下降");
-      if (dInit > 30) reasons.push("增强主动权"); else if (dInit < -30) reasons.push("主动权减弱"); if (reasons.length === 0) reasons.push("维持局面均衡，稳中求进"); const dims = [ { label: "子力", val: dMat }, { label: "位置", val: dPos },
+      
+      if (dPos > 30) reasons.push("改善子力位置"); if (dPawn > 20) reasons.push("加强兵结构"); if (dKing > 30) reasons.push("提升王安全"); 
+      if (dInit > 30) reasons.push("增强主动权"); if (reasons.length === 0) reasons.push("引擎首选走法"); const dims = [ { label: "子力", val: dMat }, { label: "位置", val: dPos },
         { label: "兵结构", val: dPawn }, { label: "王安全", val: dKing }, { label: "主动权", val: dInit } ]; return { reason: reasons.join("、"), dims }; }
     function hintGetRecommendation(b, side, rights, ep, opts) { const cfg = opts || {}; const depth = cfg.depth || 3; const timeMs = cfg.timeMs || 800; const result = coreFindBestMove(b, side, rights, ep, { depth, timeMs });
       if (!result || !result.bestMove) { return { move: null, sanText: "", reason: "当前局面无合法走法", dims: [], beforeAnalysis: null, afterAnalysis: null, searchResult: result, error: "no-moves" }; }

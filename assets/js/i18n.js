@@ -10,6 +10,7 @@
   var ONBOARDED_KEY = "ykx-chess.onboarded";
 
   var DICT = {
+    "引擎首选走法": "Engine top choice",
     "你是老用户，已自动完成，可直接领取": "Existing user: auto-completed, claim now",
     "期间注册，完成任务领 7 天会员 + 头衔「早起的棋手有兵吃！」": "Register during the event and finish the tasks for 7 membership days + an exclusive title",
     "提交至少 2 条建议，至少 1 条有效（被采纳或指出真实问题），领 7 天会员 + 头衔「社区贡献达人」。": "Submit at least 2 suggestions, at least 1 valid (adopted or pointing out a real issue), for 7 membership days + an exclusive title.",
