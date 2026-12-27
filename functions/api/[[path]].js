@@ -140,6 +140,24 @@ async function createSession(db, userId) {
     .prepare("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)")
     .bind(await sha256Hex(token), userId, now, now + SESSION_DAYS * 86400000)
     .run();
+  // 同时在线设备上限：普通 1 / 会员 3 / 开发者不限，超出踢最旧会话
+  try {
+    const u = await db.prepare("SELECT role, member FROM users WHERE id = ?").bind(userId).first();
+    const limit = u && u.role === "developer" ? Infinity : u && u.member ? 3 : 1;
+    if (limit !== Infinity) {
+      const rows = await db
+        .prepare("SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC")
+        .bind(userId).all();
+      const extra = (rows.results || []).slice(limit);
+      for (const r of extra) {
+        await db.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(r.token_hash).run();
+      }
+      if (extra.length) {
+        await notify(db, userId, "session", "账号在其他设备登录",
+          "你的账号刚在另一台设备登录，本设备已下线");
+      }
+    }
+  } catch (e) { /* 上限清理失败不阻塞登录 */ }
   return token;
 }
 
@@ -1540,7 +1558,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.17.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.18.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");

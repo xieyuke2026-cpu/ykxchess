@@ -1007,3 +1007,14 @@ html[data-motion="off"] .toast { transition: none; }
   background: #b45309; color: #fff; font-size: 13px; line-height: 1.5;
   padding: 10px 16px; border-radius: 12px; max-width: min(520px, calc(100vw - 24px));
   text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+
+/* 前端抛光 */
+button, .chip, .menu-item, a { transition: background-color .15s ease, color .15s ease, border-color .15s ease, transform .1s ease; }
+button:active, .chip:active { transform: scale(.97); }
+:focus-visible { outline: 2px solid var(--accent, #4a90d9); outline-offset: 2px; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(120,135,160,.45); border-radius: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
