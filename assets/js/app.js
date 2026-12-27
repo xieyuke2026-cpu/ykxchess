@@ -439,6 +439,7 @@
       { route: "game", mode: "pve", ico: "cpu", title: "人机对战", tag: difficultyLabel(settings().difficulty), desc: "五档难度 AI，开局库与残局知识加持。" },
       { route: "game", mode: "pvp", ico: "users", title: "双人对战", tag: "同屏", desc: "两个人轮流在同一块棋盘上走子。" },
       { route: "online", ico: "zap", title: "联机对战", tag: "邀请码", desc: "创建房间发邀请码，和朋友真人对弈。" },
+      { route: "puzzle", ico: "puzzle", title: "每日谜题", tag: "一步杀", desc: "每天一道将杀谜题，点开即下。" },
       { route: "endgame", ico: "target", title: "残局训练", tag: "KQK / KRK / KBBK", desc: "经典基础残局，引擎最优应招。" },
       { route: "aitest", ico: "flask-conical", title: "AI 测试台", tag: "perft / FEN", desc: "装载局面、跑搜索、做引擎自测。" },
       { route: "aiinfo", ico: "brain", title: "AI 算法说明", tag: "原理", desc: "搜索、评估、开局库与难度设计。" },
@@ -456,6 +457,7 @@
     UI.qsa("[data-home-card]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         var c = cards[Number(btn.getAttribute("data-home-card"))];
+        if (c.route === "puzzle") { startPuzzle(); return; }
         if (c.mode) {
           S.setup.mode = c.mode;
           go("setup");
@@ -1235,6 +1237,80 @@
     return window.Cloud.api(path, method, body);
   }
 
+  function reportUser(targetId, name) {
+    var reason = window.prompt("举报 " + name + "，原因：");
+    if (!reason) { return; }
+    Cloud.api("/api/report", "POST", { targetId: targetId, reason: reason }).then(function (d) {
+      UI.toast(d.ok ? "举报已提交，开发者会处理" : (d.error || "举报失败"));
+    });
+  }
+
+  function renderFriends() {
+    var panel = el("friendsPanel");
+    if (!panel) { return; }
+    if (!window.Cloud || !Cloud.loggedIn) { panel.innerHTML = ""; return; }
+    Cloud.api("/api/friends").then(function (d) {
+      if (!d.ok) { return; }
+      var rows = (d.friends || []).map(function (f) {
+        var state = f.status === "accepted" ? "好友 · ELO " + f.elo
+          : f.direction === "incoming" ? "请求加你为好友" : "等待对方同意";
+        return '<div style="display:flex;gap:8px;align-items:center;padding:6px 0">' +
+          '<span style="flex:1"><strong>' + esc(f.nickname) + '</strong> @' + esc(f.username) +
+          ' <span class="dim">' + state + '</span></span>' +
+          (f.status !== "accepted" && f.direction === "incoming"
+            ? '<button class="btn primary" data-friend-accept="' + f.id + '">同意</button>' : "") +
+          '<button class="btn ghost" data-friend-remove="' + f.id + '">' +
+          (f.status === "accepted" ? "删除" : "取消") + '</button></div>';
+      }).join("");
+      panel.innerHTML = '<div class="setup-title">好友</div>' +
+        (rows || '<div class="dim" style="padding:6px 0">还没有好友，输入用户名添加。</div>') +
+        '<div style="display:flex;gap:8px;margin-top:10px">' +
+        '<input class="input" id="friendName" placeholder="输入用户名" />' +
+        '<button class="btn" id="friendAddBtn" style="flex:0 0 auto">添加好友</button></div>';
+      el("friendAddBtn").addEventListener("click", function () {
+        var name = el("friendName").value.trim();
+        if (!name) { return; }
+        Cloud.api("/api/friends", "POST", { action: "add", username: name }).then(function (r) {
+          UI.toast(r.ok ? "好友申请已发送" : (r.error || "添加失败"));
+          if (r.ok) { renderFriends(); }
+        });
+      });
+      UI.qsa("[data-friend-accept]", panel).forEach(function (b) {
+        b.addEventListener("click", function () {
+          Cloud.api("/api/friends", "POST", { action: "accept", id: Number(b.getAttribute("data-friend-accept")) })
+            .then(renderFriends);
+        });
+      });
+      UI.qsa("[data-friend-remove]", panel).forEach(function (b) {
+        b.addEventListener("click", function () {
+          Cloud.api("/api/friends", "POST", { action: "remove", id: Number(b.getAttribute("data-friend-remove")) })
+            .then(renderFriends);
+        });
+      });
+    }).catch(function () {});
+  }
+
+  var PUZZLES = [
+    { fen: "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1", title: "底线杀", hint: "车到第八横线" },
+    { fen: "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 0 1", title: "学者将杀", hint: "后吃 f7" },
+    { fen: "6k1/6pp/8/8/8/8/6PP/3Q2K1 w - - 0 1", title: "后底线", hint: "后到 d8" },
+    { fen: "7k/6pp/8/8/8/8/6PP/3Q3K w - - 0 1", title: "角落王", hint: "后到 d8" },
+    { fen: "6k1/5p1p/6p1/8/8/8/5PPP/4Q1K1 w - - 0 1", title: "后入侵", hint: "后到 e8" },
+    { fen: "2k5/pp6/8/8/8/8/PP6/2K1Q3 w - - 0 1", title: "后封王", hint: "后到 e8" },
+    { fen: "6k1/pp3ppp/8/8/8/8/PP3PPP/3R2K1 w - - 0 1", title: "车底线", hint: "车到 d8" }
+  ];
+  function dailyPuzzle() {
+    var d = new Date();
+    var seed = d.getFullYear() * 372 + (d.getMonth() + 1) * 31 + d.getDate();
+    return PUZZLES[seed % PUZZLES.length];
+  }
+  function startPuzzle() {
+    var p = dailyPuzzle();
+    newGame({ mode: "pve", fen: p.fen, side: "white", difficulty: 4, timeMinutes: 0 });
+    go("game");
+    UI.toast("每日谜题：" + p.title + "，白方一步将杀（提示：" + p.hint + "）");
+  }
+
   function renderOnline() {
     var panel = el("onlinePanel");
     var roomsPanel = el("myRoomsPanel");
@@ -1246,7 +1322,7 @@
         "<span>去登录 / 注册</span></button>";
       roomsPanel.innerHTML = "";
       el("lobbyPanel").innerHTML = "";
-      el("leaderboardPanel").innerHTML = "";
+      el("leaderboardPanel").innerHTML = ""; var fp = el("friendsPanel"); if (fp) { fp.innerHTML = ""; }
       el("onlineLoginBtn").addEventListener("click", function () { go("account"); });
       hydrate();
       return;
@@ -1310,6 +1386,7 @@
         .catch(function () { UI.toast("连不上服务器"); });
     });
     renderLobbyAndLeaderboard();
+    renderFriends();
     roomsPanel.innerHTML = UI.panelTitle("我的房间", "list-ordered") + '<p class="dim">加载中…</p>';
     onlineApi("/api/rooms/mine", "GET").then(function (data) {
       if (!data.ok || !data.rooms.length) {
@@ -1614,10 +1691,16 @@
           return '<div class="lb-row"><span class="lb-rank">' + r.rank + '</span>' +
             '<span class="lb-name">' + esc(r.nickname) + badgeHtml(r.role, r.member) + ' <span class="dim">#' + r.id + "</span></span>" +
             "<span><strong>" + r.elo + "</strong></span>" +
-            '<span class="dim">' + r.wins + "胜 " + r.draws + "和 " + r.losses + "负</span></div>";
+            '<span class="dim">' + r.wins + "胜 " + r.draws + "和 " + r.losses + "负</span>" +
+            '<button class="btn ghost" data-report="' + r.id + '" data-name="' + esc(r.nickname) + '">举报</button></div>';
         }).join("");
       }
       board.innerHTML = html;
+      UI.qsa("[data-report]", board).forEach(function (b) {
+        b.addEventListener("click", function () {
+          reportUser(Number(b.getAttribute("data-report")), b.getAttribute("data-name"));
+        });
+      });
       hydrate();
     }).catch(function () { board.innerHTML = ""; });
   }
@@ -2412,7 +2495,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.19.2";
+      var APP_VERSION = "1.20.0";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.appVersion && (function () {

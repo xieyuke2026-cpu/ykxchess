@@ -1483,6 +1483,97 @@ async function handleAdminNotify(db, request) {
   return json({ ok: true, sent });
 }
 
+
+/* ---------------- 好友 / 举报 ---------------- */
+
+async function handleFriends(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  if (request.method === "GET") {
+    const rows = await db.prepare(
+      "SELECT f.id, f.status, f.user_id, f.friend_id, u.username, u.nickname, u.role, u.member, u.elo " +
+      "FROM friends f JOIN users u ON u.id = CASE WHEN f.user_id = ? THEN f.friend_id ELSE f.user_id END " +
+      "WHERE f.user_id = ? OR f.friend_id = ? ORDER BY f.created_at DESC"
+    ).bind(user.id, user.id, user.id).all();
+    const list = (rows.results || []).map((r) => ({
+      id: r.id, status: r.status,
+      direction: r.user_id === user.id ? "outgoing" : "incoming",
+      userId: r.user_id === user.id ? r.friend_id : r.user_id,
+      username: r.username, nickname: r.nickname, role: r.role,
+      member: Boolean(r.member), elo: r.role === "developer" ? 676767 : r.elo,
+    }));
+    return json({ ok: true, friends: list });
+  }
+  const body = (await readJson(request)) || {};
+  if (body.action === "add") {
+    const name = String(body.username || "").trim();
+    const target = await db.prepare("SELECT id, username FROM users WHERE username_lower = ?")
+      .bind(name.toLowerCase()).first();
+    if (!target) return fail(404, "找不到这个用户");
+    if (target.id === user.id) return fail(400, "不能加自己");
+    const existing = await db.prepare(
+      "SELECT id, status FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)"
+    ).bind(user.id, target.id, target.id, user.id).first();
+    if (existing) return fail(409, existing.status === "accepted" ? "已经是好友了" : "已发送过申请");
+    await db.prepare("INSERT INTO friends (user_id, friend_id, status, created_at) VALUES (?, ?, 'pending', ?)")
+      .bind(user.id, target.id, Date.now()).run();
+    await notify(db, target.id, "friend", "好友申请", user.nickname + " 想加你为好友");
+    return json({ ok: true });
+  }
+  if (body.action === "accept" || body.action === "remove") {
+    const fid = Number(body.id);
+    const row = await db.prepare("SELECT * FROM friends WHERE id = ?").bind(fid).first();
+    if (!row || (row.user_id !== user.id && row.friend_id !== user.id)) return fail(404, "记录不存在");
+    if (body.action === "accept") {
+      if (row.friend_id !== user.id) return fail(403, "只有对方能同意");
+      await db.prepare("UPDATE friends SET status = 'accepted' WHERE id = ?").bind(fid).run();
+      await notify(db, row.user_id, "friend", "好友申请已通过", user.nickname + " 已同意你的好友申请");
+    } else {
+      await db.prepare("DELETE FROM friends WHERE id = ?").bind(fid).run();
+    }
+    return json({ ok: true });
+  }
+  return fail(400, "未知操作");
+}
+
+async function handleReport(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  const body = (await readJson(request)) || {};
+  const targetId = Number(body.targetId);
+  const reason = String(body.reason || "").trim().slice(0, 200);
+  if (!targetId || targetId === user.id) return fail(400, "举报对象无效");
+  if (!reason) return fail(400, "请填写举报原因");
+  const target = await db.prepare("SELECT id FROM users WHERE id = ?").bind(targetId).first();
+  if (!target) return fail(404, "用户不存在");
+  const recent = await db.prepare(
+    "SELECT COUNT(*) AS n FROM reports WHERE reporter_id = ? AND created_at > ?"
+  ).bind(user.id, Date.now() - 86400000).first();
+  if (recent && recent.n >= 10) return fail(429, "今天举报次数已达上限");
+  await db.prepare(
+    "INSERT INTO reports (reporter_id, target_id, reason, context, status, created_at) VALUES (?, ?, ?, ?, 'open', ?)"
+  ).bind(user.id, targetId, reason, String(body.context || "").slice(0, 200), Date.now()).run();
+  return json({ ok: true });
+}
+
+async function handleAdminReports(db, request) {
+  const { user, error } = await adminUser(db, request);
+  if (error) return error;
+  if (request.method === "GET") {
+    const rows = await db.prepare(
+      "SELECT r.*, a.username AS reporter_name, b.username AS target_name FROM reports r " +
+      "JOIN users a ON a.id = r.reporter_id JOIN users b ON b.id = r.target_id " +
+      "ORDER BY (r.status = 'open') DESC, r.created_at DESC LIMIT 100"
+    ).all();
+    return json({ ok: true, reports: rows.results || [] });
+  }
+  const body = (await readJson(request)) || {};
+  await db.prepare("UPDATE reports SET status = ? WHERE id = ?")
+    .bind(body.status === "open" ? "open" : "closed", Number(body.id)).run();
+  await adminLog(db, user.username, "处理举报", "report#" + body.id, body.status || "closed");
+  return json({ ok: true });
+}
+
 async function handleAdminCleanup(db, request) {
   const { error } = await adminUser(db, request);
   if (error) return error;
@@ -1558,7 +1649,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.19.2", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.20.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
@@ -1591,6 +1682,9 @@ export async function onRequest(context) {
     if (path === "/api/rooms/lobby" && request.method === "GET") return await handleLobby(env.DB, request);
     if (path === "/api/matchmaking" && request.method === "POST") return await handleMatchmaking(env.DB, request);
     if (path === "/api/leaderboard" && request.method === "GET") return await handleLeaderboard(env.DB, request);
+    if (path === "/api/friends") return await handleFriends(env.DB, request);
+    if (path === "/api/report" && request.method === "POST") return await handleReport(env.DB, request);
+    if (path === "/api/admin/reports") return await handleAdminReports(env.DB, request);
     if (path === "/api/member/apply" && request.method === "POST") return await handleMemberApply(env.DB, request);
     if (path === "/api/notifications" && request.method === "GET") return await handleNotifications(env.DB, request);
     if (path === "/api/notifications/read" && request.method === "POST") return await handleNotificationsRead(env.DB, request);
