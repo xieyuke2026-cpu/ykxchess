@@ -1473,6 +1473,7 @@
       if (!d.ok || !d.loggedIn) { panel.innerHTML = '<p class="dim">加载失败。</p>'; return; }
       var fmt = function (ms) { return new Date(ms).toLocaleDateString(); };
       var suggStatus = { pending: "待审核", valid: "有效 ✓", invalid: "未通过" };
+      var suggColor = { pending: "#111", valid: "#1a9e54", invalid: "#d93025" };
       panel.innerHTML =
         '<div class="panel"><div class="setup-title">早鸟访问</div>' +
         '<p class="dim">' + fmt(d.config.early.start) + " – " + fmt(d.config.early.end) +
@@ -1495,7 +1496,7 @@
         (d.suggestions.length
           ? '<div style="margin-top:12px">' + d.suggestions.map(function (x) {
               return '<div style="padding:8px 0;border-bottom:1px solid rgba(148,163,184,.2)">' +
-                '<span class="badge">' + (suggStatus[x.status] || x.status) + "</span> " + esc(x.body) +
+                '<span class="badge" style="color:' + (suggColor[x.status] || "#111") + ';font-weight:700">' + (suggStatus[x.status] || x.status) + "</span> " + esc(x.body) +
                 ' <span class="dim">' + new Date(x.createdAt).toLocaleDateString() + "</span></div>";
             }).join("") + "</div>"
           : "") +
@@ -2882,7 +2883,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.24.1";
+      var APP_VERSION = "1.24.2";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.appVersion && (function () {
