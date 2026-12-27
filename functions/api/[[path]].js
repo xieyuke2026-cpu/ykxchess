@@ -961,6 +961,7 @@ async function handleAdminPermissions(db, request, id) {
 async function handleAdminForceLogout(db, request, id) {
   const { user, error } = await adminUser(db, request);
   if (error) return error;
+  if (Number(id) === user.id) return fail(400, "不能强制下线自己");
   await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(Number(id)).run();
   await adminLog(db, user.username, "强制下线", "user#" + id, "");
   await notify(db, id, "force-logout", "你已被强制下线", "重新登录即可继续使用");
@@ -1505,7 +1506,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.16.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.16.1", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
