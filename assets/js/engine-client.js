@@ -14,8 +14,18 @@
   var busy = false;
 
   function boot() {
+    if (typeof Worker === "undefined") { return false; }
+    if (window.location.protocol !== "file:") {
+      try {
+        worker = new Worker("assets/js/engine-worker.js");
+        worker.onmessage = onMessage;
+        worker.onerror = onError;
+        mode = "worker";
+        return true;
+      } catch (e) { worker = null; }
+    }
     var src = window.__ENGINE_SRC__;
-    if (typeof Worker === "undefined" || !src) { return false; }
+    if (!src) { return false; }
     try {
       var body =
         "self.window = self;\n" + src + "\n" +
