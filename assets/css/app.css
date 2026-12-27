@@ -1018,3 +1018,6 @@ button:active, .chip:active { transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+.entry-card-guide { border: 2px solid var(--accent, #2f6fed); position: relative; }
+.guide-tag { position: absolute; top: -10px; right: 12px; background: var(--accent, #2f6fed); color: #fff;
+  font-size: 12px; padding: 2px 10px; border-radius: 999px; }

@@ -445,7 +445,9 @@
       { route: "settings", ico: "palette", title: "外观与设置", tag: Store.pieceSetLabel(settings().pieceSet), desc: "棋盘材质、棋子套装、深色模式。" }
     ];
     el("homeCards").innerHTML = cards.map(function (c, i) {
-      return '<button class="entry-card" data-home-card="' + i + '">' +
+      return '<button class="entry-card' + (i === 0 && lib.length === 0 ? " entry-card-guide" : "") +
+        '" data-home-card="' + i + '">' +
+        (i === 0 && lib.length === 0 ? '<span class="guide-tag">新手从这里开始 →</span>' : "") +
         '<span class="entry-top"><span class="entry-ico">' + icon(c.ico) + '</span>' +
         '<span class="entry-tag">' + esc(c.tag) + "</span></span>" +
         '<span class="entry-title">' + esc(c.title) + "</span>" +
@@ -775,7 +777,8 @@
       { id: "actDraw", ico: "message-circle", label: "求和", disabled: !g || !!g.result },
       { id: "actResign", ico: "flag", label: "认输", disabled: !g || !!g.result, cls: "danger" },
       { id: "actPgn", ico: "download", label: "导出 PGN", disabled: !g || g.records.length === 0 },
-      { id: "actFen", ico: "copy", label: "复制 FEN", disabled: !g }
+      { id: "actFen", ico: "copy", label: "复制 FEN", disabled: !g },
+      { id: "actShare", ico: "send-horizontal", label: "分享对局", disabled: !g || g.records.length === 0 }
     ];
     if (g && !live) {
       buttons.unshift({ id: "actLive", ico: "play", label: "回到实况", cls: "primary" });
@@ -804,6 +807,15 @@
       UI.toast("PGN 已导出");
     });
     on("actFen", function () { UI.copyText(E.fenFromState(viewState(g)), "FEN 已复制"); });
+    on("actShare", function () {
+      var text = "我在 ykx-chess 下了一局" + (g.result ? "（" + g.result + "）" : "") +
+        "\nhttps://ykx-chess.pages.dev/\n\n" + buildPgnText(g);
+      if (navigator.share) {
+        navigator.share({ title: "ykx-chess 对局", text: text }).catch(function () {});
+      } else {
+        UI.copyText(text, "对局已复制，发给朋友吧");
+      }
+    });
   }
 
   function renderGame() {
@@ -2400,7 +2412,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.18.0";
+      var APP_VERSION = "1.19.0";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.appVersion && (function () {

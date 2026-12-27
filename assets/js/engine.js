@@ -1194,8 +1194,8 @@ let lastEvalOverlay = null; let evalOverlayEnabled = false; const chessAI = (fun
     function coreGenLegalMoves(b, side, rights, ep) { return genAllLegalMoves(clone(b), side, rights || { white: { k: false, q: false }, black: { k: false, q: false } }, ep || null, true); }
     function coreIsInCheck(b, side) { return quickInCheck(b, side); }
     const OPPONENT_CONFIG = { 0: { depth: 2, timeMs: 300, label: "入门", blunderRate: 0.28, evalNoise: 120, pickTopN: 3, bookWidth: 1 }, 1: { depth: 3, timeMs: 500, label: "简单", blunderRate: 0.14, evalNoise: 60, pickTopN: 3, bookWidth: 2 },
-      2: { depth: 5, timeMs: 3000, label: "普通", blunderRate: 0.04, evalNoise: 20, pickTopN: 2, bookWidth: 0 }, 3: { depth: 8, timeMs: 8000, label: "困难", blunderRate: 0, evalNoise: 0, pickTopN: 1, bookWidth: 0 },
-      4: { depth: 10, timeMs: 12000, label: "大师", blunderRate: 0, evalNoise: 0, pickTopN: 1, bookWidth: 0 } }; function opponentAdaptiveTime(baseMs, b, side, moveCount) { let timeLimit = baseMs;
+      2: { depth: 5, timeMs: 3000, label: "普通", blunderRate: 0.04, evalNoise: 20, pickTopN: 2, bookWidth: 0 }, 3: { depth: 14, timeMs: 8000, label: "困难", blunderRate: 0, evalNoise: 0, pickTopN: 1, bookWidth: 0 },
+      4: { depth: 20, timeMs: 12000, label: "大师", blunderRate: 0, evalNoise: 0, pickTopN: 1, bookWidth: 0 } }; function opponentAdaptiveTime(baseMs, b, side, moveCount) { let timeLimit = baseMs;
       const evalScore = Math.abs(coreEvaluate(b, side)); const endgame = isEndgame(b); if (moveCount < 10) { timeLimit = Math.floor(timeLimit * 0.5); } else if (endgame) { if (evalScore > 800) { timeLimit = Math.floor(timeLimit * 0.6);
         } else if (evalScore < 300) { timeLimit = Math.floor(timeLimit * 1.3); } } else { if (evalScore > 1000) { timeLimit = Math.floor(timeLimit * 0.7); } else if (evalScore < 200) { timeLimit = Math.floor(timeLimit * 1.2); } }
       return Math.max(timeLimit, 200); }
