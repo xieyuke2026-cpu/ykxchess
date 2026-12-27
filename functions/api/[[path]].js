@@ -1578,6 +1578,15 @@ async function handleFriends(db, request) {
       "SELECT id, status FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)"
     ).bind(user.id, target.id, target.id, user.id).first();
     if (existing) return fail(409, existing.status === "accepted" ? "已经是好友了" : "已发送过申请");
+    if (user.role !== "developer") {
+      const cap = user.member ? 100 : 15;
+      const cnt = await db.prepare(
+        "SELECT COUNT(*) AS n FROM friends WHERE status = 'accepted' AND (user_id = ? OR friend_id = ?)"
+      ).bind(user.id, user.id).first();
+      if (cnt && cnt.n >= cap) {
+        return fail(429, (user.member ? "会员" : "普通用户") + "好友上限 " + cap + " 人");
+      }
+    }
     await db.prepare("INSERT INTO friends (user_id, friend_id, status, created_at) VALUES (?, ?, 'pending', ?)")
       .bind(user.id, target.id, Date.now()).run();
     await notify(db, target.id, "friend", "好友申请", user.nickname + " 想加你为好友");
