@@ -1,5 +1,5 @@
 // cache-first for static assets (instant open), network for API
-const CACHE = "ykx-chess-v3";
+const CACHE = "ykx-chess-v4";
 const CORE = [".", "index.html", "assets/css/app.css", "manifest.webmanifest",
   "assets/icons/icon-192.png", "assets/icons/icon-512.png"];
 self.addEventListener("install", (e) => {
@@ -19,7 +19,7 @@ self.addEventListener("fetch", (e) => {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));
         return res;
-      }).catch(() => cached);
+      }).catch(() => cached || new Response("offline", { status: 503 }));
       return cached || network;
     })
   );
