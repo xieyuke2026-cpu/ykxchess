@@ -409,8 +409,13 @@
   function applySnapshot(data) {
     if (!data || typeof data !== "object") { return; }
     if (data.settings) {
+      var localDark = state.settings.darkMode;
       state.settings = Object.assign({}, DEFAULT_SETTINGS, data.settings);
       migrateDark(true);
+      // 深浅是设备本地偏好，云端快照不覆盖（迁移未完成时除外）
+      try {
+        if (LS.getItem("ykx-chess.darkV3") === "done") state.settings.darkMode = localDark;
+      } catch (e) {}
     }
     var u = current();
     if (u && data.profile) {
