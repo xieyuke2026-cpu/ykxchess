@@ -221,9 +221,14 @@ function fakeDb() {
           messages.push(row);
           return { meta: { last_row_id: row.id } };
         }
+        if (sql.startsWith("UPDATE users SET chat_muted = ?, chat_muted_until")) {
+          const u = users.find((x) => x.id === args[2]);
+          if (u) { u.chat_muted = args[0]; u.chat_muted_until = args[1]; }
+          return { meta: {} };
+        }
         if (sql.startsWith("UPDATE users SET chat_muted")) {
           const u = users.find((x) => x.id === args[1]);
-          if (u) u.chat_muted = args[0];
+          if (u) { u.chat_muted = 0; u.chat_muted_until = null; }
           return { meta: {} };
         }
         if (sql.startsWith("UPDATE users SET banned")) {

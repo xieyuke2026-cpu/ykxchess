@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS users (
   member INTEGER NOT NULL DEFAULT 0,
   member_since INTEGER,
   member_application TEXT,
-  chat_muted INTEGER NOT NULL DEFAULT 0,
+  chat_muted INTEGER NOT NULL DEFAULT 0, chat_muted_until INTEGER,
   created_at INTEGER NOT NULL
 );
 

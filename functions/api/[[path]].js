@@ -842,7 +842,7 @@ async function handleAdminUsers(db, request) {
   const rows = await db
     .prepare(
       "SELECT u.id, u.username, u.nickname, u.role, u.created_at, u.banned, u.ban_reason, u.ban_until, " +
-        "u.permissions, u.room_daily_limit, u.member, u.member_application, u.chat_muted, u.elo, u.online_games, " +
+        "u.permissions, u.room_daily_limit, u.member, u.member_application, u.chat_muted, u.chat_muted_until, u.elo, u.online_games, " +
         "(SELECT COUNT(*) FROM rooms r WHERE r.created_by = u.id AND r.created_at >= ?) AS rooms_today, " +
         "(SELECT locked_until FROM login_guard g WHERE g.username_lower = u.username_lower) AS locked_until, " +
         "d.version AS data_version, d.updated_at AS data_updated_at, LENGTH(d.data) AS data_bytes, " +
@@ -1128,12 +1128,18 @@ async function handleAdminMute(db, request, id) {
   const { user, error } = await adminUser(db, request);
   if (error) return error;
   const body = (await readJson(request)) || {};
-  await db.prepare("UPDATE users SET chat_muted = ? WHERE id = ?")
-    .bind(body.muted ? 1 : 0, Number(id)).run();
+  const hours = Number(body.hours) || 0;
+  const until = body.muted && hours > 0 ? Date.now() + hours * 3600000 : null;
+  await db.prepare("UPDATE users SET chat_muted = ?, chat_muted_until = ? WHERE id = ?")
+    .bind(body.muted ? 1 : 0, until, Number(id)).run();
   await notify(db, id, body.muted ? "mute" : "unmute",
     body.muted ? "你已被禁言" : "禁言已解除",
-    body.muted ? "房间聊天暂时不能发言" : "可以正常聊天了");
-  return json({ ok: true });
+    body.muted
+      ? "房间聊天暂时不能发言" + (until ? "，至 " + new Date(until).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "")
+      : "可以正常聊天了");
+  await adminLog(db, user.username, body.muted ? "禁言" : "解除禁言", "user#" + id,
+    until ? hours + " 小时" : body.muted ? "永久" : "");
+  return json({ ok: true, mutedUntil: until });
 }
 
 /* ---------------- 公开大厅 / 自动匹配 / 观战 ---------------- */
@@ -1270,8 +1276,15 @@ async function handleChatSend(db, request, code) {
   const text = String(body.text || "").trim().slice(0, 200);
   if (!text) return fail(400, "消息不能为空");
   const me = await db
-    .prepare("SELECT role, member, chat_muted FROM users WHERE id = ?").bind(user.id).first();
-  if (me.chat_muted && me.role !== "developer") return fail(403, "你已被禁言");
+    .prepare("SELECT role, member, chat_muted, chat_muted_until FROM users WHERE id = ?").bind(user.id).first();
+  if (me.chat_muted && me.chat_muted_until && me.chat_muted_until <= Date.now()) {
+    await db.prepare("UPDATE users SET chat_muted = 0, chat_muted_until = NULL WHERE id = ?").bind(user.id).run();
+    me.chat_muted = 0;
+  }
+  if (me.chat_muted && me.role !== "developer") {
+    return fail(403, "你已被禁言" + (me.chat_muted_until
+      ? "，至 " + new Date(me.chat_muted_until).toISOString().slice(0, 16).replace("T", " ") + " UTC" : ""));
+  }
   const violation = chatViolation(text);
   if (violation) return fail(400, "消息未通过审查（包含违规内容）");
   if (me.role !== "developer") {
@@ -1431,6 +1444,27 @@ async function handleAdminBroadcast(db, request) {
   return json({ ok: true, sent });
 }
 
+async function handleAdminNotify(db, request) {
+  const { user, error } = await adminUser(db, request);
+  if (error) return error;
+  const body = (await readJson(request)) || {};
+  const title = String(body.title || "").trim().slice(0, 80);
+  const text = String(body.body || "").trim().slice(0, 500);
+  if (!title) return fail(400, "通知标题不能为空");
+  const ids = [...new Set((Array.isArray(body.userIds) ? body.userIds : [])
+    .map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 500);
+  if (!ids.length) return fail(400, "请选择接收用户");
+  let sent = 0;
+  for (const id of ids) {
+    const exists = await db.prepare("SELECT id FROM users WHERE id = ?").bind(id).first();
+    if (!exists) continue;
+    await notify(db, id, "admin", title, text);
+    sent++;
+  }
+  await adminLog(db, user.username, "定向通知", sent + " 人", title);
+  return json({ ok: true, sent });
+}
+
 async function handleAdminCleanup(db, request) {
   const { error } = await adminUser(db, request);
   if (error) return error;
@@ -1506,7 +1540,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.16.1", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.17.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
@@ -1526,6 +1560,7 @@ export async function onRequest(context) {
     const adminDetailMatch = path.match(/^\/api\/admin\/users\/(\d+)\/detail$/);
     if (adminDetailMatch && request.method === "GET") return await handleAdminUserDetail(env.DB, request, adminDetailMatch[1]);
     if (path === "/api/admin/broadcast" && request.method === "POST") return await handleAdminBroadcast(env.DB, request);
+    if (path === "/api/admin/notify" && request.method === "POST") return await handleAdminNotify(env.DB, request);
     if (path === "/api/admin/cleanup" && request.method === "POST") return await handleAdminCleanup(env.DB, request);
     if (path === "/api/auth/register" && request.method === "POST") return await handleRegister(env.DB, request);
     if (path === "/api/auth/login" && request.method === "POST") return await handleLogin(env.DB, request);
