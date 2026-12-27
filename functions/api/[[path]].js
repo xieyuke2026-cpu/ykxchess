@@ -167,12 +167,18 @@ async function authUser(db, request) {
   if (!match) return null;
   const row = await db
     .prepare(
-      "SELECT u.id, u.uid, u.username, u.nickname, u.role, u.created_at, u.banned, u.ban_until, u.permissions, u.room_daily_limit, u.member, u.elo, s.expires_at, s.last_seen_at, s.token_hash " +
+      "SELECT u.id, u.uid, u.username, u.nickname, u.role, u.created_at, u.banned, u.ban_until, u.permissions, u.room_daily_limit, u.member, u.member_until, u.elo, s.expires_at, s.last_seen_at, s.token_hash " +
         "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?"
     )
     .bind(await sha256Hex(match[1].trim()))
     .first();
   if (!row || row.expires_at < Date.now()) return null;
+  if (row.member && row.member_until && row.member_until <= Date.now()) {
+    await db.prepare("UPDATE users SET member = 0, member_until = NULL WHERE id = ?")
+      .bind(row.id).run().catch(() => {});
+    row.member = 0;
+    row.member_until = null;
+  }
   if (row.banned) {
     if (row.ban_until && row.ban_until <= Date.now()) {
       await db.prepare("UPDATE users SET banned = 0, ban_reason = NULL, ban_until = NULL WHERE id = ?")
@@ -190,7 +196,7 @@ async function authUser(db, request) {
 }
 
 function publicUser(row) {
-  return { id: row.id, uid: row.uid || "", username: row.username, nickname: row.nickname, role: row.role || "user", member: Boolean(row.member), elo: row.role === "developer" ? DEV_ELO : (row.elo || 1200), createdAt: row.created_at };
+  return { id: row.id, uid: row.uid || "", username: row.username, nickname: row.nickname, role: row.role || "user", member: Boolean(row.member), memberUntil: row.member_until || null, elo: row.role === "developer" ? DEV_ELO : (row.elo || 1200), createdAt: row.created_at };
 }
 
 async function loadData(db, userId) {
@@ -882,7 +888,7 @@ async function handleAdminUsers(db, request) {
   const rows = await db
     .prepare(
       "SELECT u.id, u.uid, u.username, u.nickname, u.role, u.created_at, u.banned, u.ban_reason, u.ban_until, " +
-        "u.permissions, u.room_daily_limit, u.member, u.member_application, u.chat_muted, u.chat_muted_until, u.elo, u.online_games, " +
+        "u.permissions, u.room_daily_limit, u.member, u.member_since, u.member_until, u.member_application, u.chat_muted, u.chat_muted_until, u.elo, u.online_games, " +
         "(SELECT COUNT(*) FROM rooms r WHERE r.created_by = u.id AND r.created_at >= ?) AS rooms_today, " +
         "(SELECT locked_until FROM login_guard g WHERE g.username_lower = u.username_lower) AS locked_until, " +
         "d.version AS data_version, d.updated_at AS data_updated_at, LENGTH(d.data) AS data_bytes, " +
@@ -1092,7 +1098,7 @@ async function handleLeaderboard(db, request) {
   let me = null;
   if (user) {
     const mine = await db
-      .prepare("SELECT elo, online_games, member, member_application FROM users WHERE id = ?")
+      .prepare("SELECT elo, online_games, member, member_until, member_application FROM users WHERE id = ?")
       .bind(user.id).first();
     const rankRow = await db
       .prepare("SELECT COUNT(*) AS n FROM users WHERE online_games > 0 AND banned = 0 AND elo > ?")
@@ -1103,7 +1109,7 @@ async function handleLeaderboard(db, request) {
     me = {
       elo: user.role === "developer" ? DEV_ELO : (mine.elo || 1200),
       games: mine.online_games || 0,
-      member: Boolean(mine.member),
+      member: Boolean(mine.member), memberUntil: mine.member_until || null,
       application: mine.member_application || null,
       rank: user.role === "developer" ? 1 : ((mine.online_games || 0) > 0 ? (rankRow.n || 0) + 1 : null),
       totalRanked: totalRow.n || 0,
@@ -1148,15 +1154,27 @@ async function handleAdminMember(db, request, id) {
   if (error) return error;
   const body = (await readJson(request)) || {};
   const action = body.action;
-  if (action === "approve" || action === "add") {
-    await db.prepare("UPDATE users SET member = 1, member_since = ?, member_application = 'approved' WHERE id = ?")
-      .bind(Date.now(), Number(id)).run();
-    await notify(db, id, "member", "会员已开通", "每日建房上限 50、聊天上限 200 条/局");
+  if (action === "approve" || action === "add" || action === "grant") {
+    const days = Number(body.days) || 0;
+    const cur = await db.prepare("SELECT member, member_until FROM users WHERE id = ?")
+      .bind(Number(id)).first();
+    const base = cur && cur.member && cur.member_until && cur.member_until > Date.now()
+      ? cur.member_until : Date.now();
+    const until = days > 0 ? base + days * 86400000 : null;
+    await db.prepare(
+      "UPDATE users SET member = 1, member_since = COALESCE(member_since, ?), " +
+      "member_until = ?, member_application = 'approved' WHERE id = ?")
+      .bind(Date.now(), until, Number(id)).run();
+    await notify(db, id, "member", "会员已开通",
+      days > 0 ? "会员有效期至 " + new Date(until).toISOString().slice(0, 10)
+               : "永久会员，每日建房上限 50、聊天上限 200 条/局");
+    await adminLog(db, user.username, "开通会员", "user#" + id,
+      days > 0 ? days + " 天" : "永久");
   } else if (action === "reject") {
     await db.prepare("UPDATE users SET member_application = 'rejected' WHERE id = ?").bind(Number(id)).run();
     await notify(db, id, "member", "会员申请未通过", "继续提升 ELO 后可再次申请");
   } else if (action === "remove") {
-    await db.prepare("UPDATE users SET member = 0, member_application = NULL WHERE id = ?").bind(Number(id)).run();
+    await db.prepare("UPDATE users SET member = 0, member_until = NULL, member_application = NULL WHERE id = ?").bind(Number(id)).run();
     await notify(db, id, "member", "会员已被取消", "");
   } else {
     return fail(400, "未知操作");

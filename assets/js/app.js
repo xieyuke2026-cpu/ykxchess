@@ -2479,7 +2479,9 @@
             (me.rank ? " · 全服第 " + me.rank + " 名 / 共 " + me.totalRanked + " 人" : " · 未上榜") +
             " · 已下 " + me.games + " 局</p>";
           if (me.member) {
-            html += '<p><span class="badge gold">会员</span> <span class="dim">每日建房上限 50、聊天上限 200 条/局</span></p>';
+            html += '<p><span class="badge gold">会员</span> <span class="dim">' +
+              (me.memberUntil ? "有效期至 " + new Date(me.memberUntil).toLocaleDateString() : "永久会员") +
+              ' · 每日建房上限 50、好友上限 100、私信不限</span></p>';
           } else if (me.application === "pending") {
             html += '<p class="dim">会员申请已提交，等待开发者审批。</p>';
           } else {
