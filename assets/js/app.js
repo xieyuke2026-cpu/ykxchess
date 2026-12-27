@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.27.0";
+  window.__APP_VERSION = "1.27.1";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -602,7 +602,7 @@
     try { daily = dailyPuzzle(); } catch (e) { }
     el("homeHero").innerHTML =
       '<button class="home-banner" data-route="activities">' +
-      '<img src="assets/activity-banner.png" alt="" />' +
+      '<span class="home-banner-knight" aria-hidden="true">♞</span>' +
       '<span class="home-banner-txt"><strong>限时活动进行中</strong>' +
       '<span>早鸟 · 邀请好友 · 每日打卡，领会员天数和专属头衔</span></span>' +
       '<span class="home-banner-cta">去看看</span></button>' +
@@ -646,7 +646,7 @@
       '<span class="home-card-sub">自研神经网络评估，浏览器本地运行</span>' +
       '<span class="btn home-card-btn">挑战 NNUE</span></span></button>' +
       '<button class="home-card board-card" data-route="activities">' +
-      '<span class="home-act-art"><img src="assets/activity-banner.png" alt="" /></span>' +
+      '<span class="home-act-art"><span class="home-act-knight" aria-hidden="true">♞</span></span>' +
       '<span class="home-card-foot"><span class="home-card-name">限时活动</span>' +
       '<span class="home-card-sub">领会员天数和专属头衔</span>' +
       '<span class="btn home-card-btn">参加活动</span></span></button>' +

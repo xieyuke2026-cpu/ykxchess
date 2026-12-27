@@ -169,6 +169,20 @@
     heat: {}
   };
 
+  // v1.27 深色改版：老用户切深色一次（新标记键，云端快照覆盖后也要生效）
+  function migrateDark(fromSnapshot) {
+    try {
+      var flag = LS.getItem("ykx-chess.darkV3");
+      if (!flag) {
+        state.settings.darkMode = true;
+        LS.setItem("ykx-chess.darkV3", fromSnapshot ? "done" : "pending");
+      } else if (flag === "pending" && fromSnapshot) {
+        state.settings.darkMode = true;
+        LS.setItem("ykx-chess.darkV3", "done");
+      }
+    } catch (e) { /* ignore */ }
+  }
+
   function readAll() {
     var raw = LS.getItem(KEY);
     if (!raw) { return; }
@@ -176,12 +190,7 @@
     try { data = JSON.parse(raw); } catch (e) { return; }
     if (!data || typeof data !== "object") { return; }
     state.settings = Object.assign({}, DEFAULT_SETTINGS, data.settings || {});
-    try {
-      if (!LS.getItem("ykx-chess.darkV2")) {
-        state.settings.darkMode = true;
-        LS.setItem("ykx-chess.darkV2", "1");
-      }
-    } catch (e) { /* ignore */ }
+    migrateDark();
     state.users = Array.isArray(data.users) ? data.users : [];
     state.currentUser = data.currentUser || null;
     state.gameLib = Array.isArray(data.gameLib) ? data.gameLib : [];
@@ -401,6 +410,7 @@
     if (!data || typeof data !== "object") { return; }
     if (data.settings) {
       state.settings = Object.assign({}, DEFAULT_SETTINGS, data.settings);
+      migrateDark(true);
     }
     var u = current();
     if (u && data.profile) {
@@ -491,6 +501,7 @@
     save: persist,
     setSetting: function (key, value, silent) {
       state.settings[key] = value;
+      if (key === "darkMode") { try { LS.setItem("ykx-chess.darkV3", "done"); } catch (e) {} }
       persist();
       if (!silent) { applyTheme(); }
       return state.settings[key];
