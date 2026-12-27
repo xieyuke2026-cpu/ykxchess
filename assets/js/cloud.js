@@ -109,10 +109,19 @@
     options = options || {};
     var headers = { "Content-Type": "application/json" };
     if (token()) { headers.Authorization = "Bearer " + token(); }
+    var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 8000) : null;
     return fetch(apiBase() + path, {
       method: options.method || "GET",
       headers: headers,
-      body: options.body ? JSON.stringify(options.body) : undefined
+      body: options.body ? JSON.stringify(options.body) : undefined,
+      signal: ctrl ? ctrl.signal : undefined
+    }).then(function (res) {
+      if (timer) { clearTimeout(timer); }
+      return res;
+    }, function (err) {
+      if (timer) { clearTimeout(timer); }
+      throw err;
     }).then(function (res) {
       return res.json().catch(function () { return { ok: false, error: "服务器响应异常" }; })
         .then(function (data) {
