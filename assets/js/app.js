@@ -10,6 +10,8 @@
    ========================================================================== */
 (function () {
   "use strict";
+  window.__APP_VERSION = "1.25.4";
+  var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
   var EC = window.EngineClient;
@@ -3003,7 +3005,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.25.3";
+      var APP_VERSION = window.__APP_VERSION;
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.appVersion && (function () {
