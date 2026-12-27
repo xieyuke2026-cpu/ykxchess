@@ -25,6 +25,7 @@
     { id: "home", label: "首页", ico: "house" },
     { id: "game", label: "对局", ico: "swords" },
     { id: "online", label: "联机对战", ico: "zap" },
+    { id: "friends", label: "好友", ico: "users" },
     { id: "puzzle", label: "谜题题库", ico: "puzzle" },
     { id: "endgame", label: "残局训练", ico: "target" },
     { id: "aiinfo", label: "AI 算法说明", ico: "brain" },
@@ -417,6 +418,7 @@
     if (route === "game") { renderGame(); }
     if (route === "endgame") { renderEndgame(); }
     if (route === "puzzle") { renderPuzzles(); }
+    if (route === "friends") { renderFriends(); }
     if (route === "aiinfo") { renderAiInfo(); }
     if (route === "aitest") { renderAiTest(); }
     if (route === "settings") { renderSettings(); }
@@ -634,10 +636,17 @@
     head.innerHTML =
       '<span class="game-head-summary">' + esc(summary) + "</span>" +
       '<span class="game-head-actions">' +
-      '<button class="btn ghost" id="headSetupBtn">' + icon("sliders-horizontal") + "<span>重新设置</span></button>" +
+      (g.puzzle
+        ? '<button class="btn ghost" id="headPuzzleBtn">' + icon("arrow-left") + "<span>返回题库</span></button>"
+        : '<button class="btn ghost" id="headSetupBtn">' + icon("sliders-horizontal") + "<span>重新设置</span></button>") +
       '<button class="btn ghost" id="headRestartBtn">' + icon("refresh-cw") + "<span>再来一局</span></button>" +
       "</span>";
-    el("headSetupBtn").addEventListener("click", function () {
+    var puzzleBtn = el("headPuzzleBtn");
+    if (puzzleBtn) {
+      puzzleBtn.addEventListener("click", function () { go("puzzle"); });
+    }
+    var setupBtn = el("headSetupBtn");
+    if (setupBtn) setupBtn.addEventListener("click", function () {
       if (g.mode === "pve" || g.mode === "pvp") {
         S.setup.mode = g.mode;
         S.setup.side = g.playerSide;
@@ -1260,9 +1269,15 @@
   }
 
   function renderFriends() {
-    var panel = el("friendsPanel");
+    var panel = el(S.route === "friends" ? "friendsPagePanel" : "friendsPanel");
     if (!panel) { return; }
-    if (!window.Cloud || !Cloud.loggedIn) { panel.innerHTML = ""; return; }
+    if (!window.Cloud || !Cloud.loggedIn) {
+      panel.innerHTML = S.route === "friends"
+        ? '<p class="dim">登录云端账号后才能使用好友功能。</p><button class="btn primary" data-route="account">去登录</button>'
+        : "";
+      hydrate();
+      return;
+    }
     Cloud.api("/api/friends").then(function (d) {
       if (!d.ok) { return; }
       var rows = (d.friends || []).map(function (f) {
@@ -1313,6 +1328,7 @@
   function startPuzzle(idx) {
     var p = idx !== undefined ? PUZZLES[idx] : dailyPuzzle();
     newGame({ mode: "pve", fen: p.fen, side: "white", difficulty: 4, timeMinutes: 0 });
+    if (S.game) { S.game.puzzle = p.title; }
     go("game");
     UI.toast("谜题：" + p.title + "，白方一步将杀（提示：" + p.hint + "）");
   }
