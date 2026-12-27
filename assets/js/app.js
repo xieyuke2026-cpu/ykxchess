@@ -2405,6 +2405,7 @@
           return;
         }
         UI.toast(mode === "login" ? "欢迎回来，" + res.user.nickname : "注册成功，" + res.user.nickname);
+        if (window.Cloud && Cloud.enablePush) { Cloud.enablePush(); }
         renderAccount();
         renderAcctChip();
       };
@@ -2509,7 +2510,7 @@
     if (window.Cloud) {
       var lastPulledAt = null;
       var lastExpiredAt = null;
-      var APP_VERSION = "1.20.2";
+      var APP_VERSION = "1.21.0";
       var updateNotified = false;
       Cloud.onChange(function (state) {
         var newer = state && state.appVersion && (function () {

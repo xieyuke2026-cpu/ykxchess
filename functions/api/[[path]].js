@@ -376,6 +376,7 @@ async function handlePutData(db, request) {
 
 import "../../assets/js/engine.js";
 import { BANNED_ZH, BANNED_EN } from "./banned-words.js";
+import { sendPush } from "./push.js";
 const Engine = globalThis.ChessEngine;
 const INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const ROOM_CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -1393,12 +1394,49 @@ async function expireWaitingRooms(db) {
 
 /* ---------------- 通知中心 ---------------- */
 
+let pushEnv = null;
 async function notify(db, userId, type, title, body) {
   try {
     await db.prepare(
       "INSERT INTO notifications (user_id, type, title, body, created_at) VALUES (?, ?, ?, ?, ?)"
     ).bind(Number(userId), type, title, body || "", Date.now()).run();
   } catch (e) { /* 通知失败不影响主操作 */ }
+  try {
+    if (pushEnv && pushEnv.VAPID_PRIVATE) {
+      const subs = await db.prepare(
+        "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?"
+      ).bind(Number(userId)).all();
+      for (const sub of subs.results || []) {
+        const status = await sendPush(pushEnv, sub,
+          JSON.stringify({ title, body: body || "" }));
+        if (status === 404 || status === 410) {
+          await db.prepare("DELETE FROM push_subscriptions WHERE id = ?").bind(sub.id).run();
+        }
+      }
+    }
+  } catch (e) { /* 推送失败不影响主操作 */ }
+}
+
+async function handlePushSubscribe(db, request, env) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  if (request.method === "GET") {
+    return json({ ok: true, publicKey: env.VAPID_PUBLIC || "" });
+  }
+  const body = await readJson(request);
+  if (body.action === "unsubscribe") {
+    await db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?")
+      .bind(String(body.endpoint || ""), user.id).run();
+    return json({ ok: true });
+  }
+  const sub = body.subscription || {};
+  const keys = sub.keys || {};
+  if (!sub.endpoint || !keys.p256dh || !keys.auth) return fail(400, "订阅信息不完整");
+  await db.prepare(
+    "INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?) " +
+    "ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth"
+  ).bind(user.id, String(sub.endpoint), String(keys.p256dh), String(keys.auth), Date.now()).run();
+  return json({ ok: true });
 }
 
 async function handleNotifications(db, request) {
@@ -1635,6 +1673,7 @@ async function handleAdminMaintenance(db, request) {
 
 export async function onRequest(context) {
   const { request, env } = context;
+  pushEnv = env;
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS });
   }
@@ -1649,7 +1688,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.20.2", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.21.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
@@ -1687,6 +1726,7 @@ export async function onRequest(context) {
     if (path === "/api/admin/reports") return await handleAdminReports(env.DB, request);
     if (path === "/api/member/apply" && request.method === "POST") return await handleMemberApply(env.DB, request);
     if (path === "/api/notifications" && request.method === "GET") return await handleNotifications(env.DB, request);
+    if (path === "/api/push/subscribe") return await handlePushSubscribe(env.DB, request, env);
     if (path === "/api/notifications/read" && request.method === "POST") return await handleNotificationsRead(env.DB, request);
     if (path === "/api/auth/change-password" && request.method === "POST") return await handleChangePassword(env.DB, request);
     const roomMatch = path.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(move|resign|draw|rematch|spectate|chat|cancel))?$/);

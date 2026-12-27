@@ -24,3 +24,19 @@ self.addEventListener("fetch", (e) => {
     })
   );
 });
+self.addEventListener("push", (e) => {
+  let data = { title: "ykx-chess", body: "" };
+  try { data = e.data.json(); } catch (err) { /* ignore */ }
+  e.waitUntil(self.registration.showNotification(data.title || "ykx-chess", {
+    body: data.body || "",
+    icon: "assets/icons/icon-192.png",
+    badge: "assets/icons/icon-192.png"
+  }));
+});
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  e.waitUntil(clients.matchAll({ type: "window" }).then((list) => {
+    if (list.length) return list[0].focus();
+    return clients.openWindow(".");
+  }));
+});

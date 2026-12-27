@@ -132,6 +132,39 @@
   }
 
   /** 探测后端是否可用（结果缓存，force 可重探） */
+  function urlB64ToBytes(s) {
+    var pad = "=".repeat((4 - s.length % 4) % 4);
+    var bin = atob((s + pad).replace(/-/g, "+").replace(/_/g, "/"));
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }
+    return out;
+  }
+
+  function enablePush() {
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) ||
+        typeof Notification === "undefined") {
+      return Promise.resolve({ ok: false, error: "此浏览器不支持推送（iOS 需先添加到主屏幕）" });
+    }
+    return Notification.requestPermission().then(function (perm) {
+      if (perm !== "granted") { return { ok: false, error: "通知权限未开启" }; }
+      return request("/api/push/subscribe").then(function (data) {
+        if (!data.publicKey) { return { ok: false, error: "推送未配置" }; }
+        return navigator.serviceWorker.ready.then(function (reg) {
+          return reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlB64ToBytes(data.publicKey)
+          });
+        }).then(function (sub) {
+          return request("/api/push/subscribe", {
+            method: "POST", body: { subscription: sub.toJSON() }
+          }).then(function () { return { ok: true }; });
+        });
+      });
+    }).catch(function (e) {
+      return { ok: false, error: "开启推送失败：" + (e && e.message || e) };
+    });
+  }
+
   function probe(force) {
     if (state.available !== null && !force) {
       return Promise.resolve(state.available);
@@ -359,6 +392,7 @@
     register: register,
     login: login,
     logout: logout,
+    enablePush: enablePush,
     restore: restore,
     pushNow: function () { return push(true); },
     pullNow: pull,
