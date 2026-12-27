@@ -314,6 +314,21 @@ async function handleLogin(db, request) {
     return fail(403, "该账号已被封禁" + until + (user.ban_reason ? "：" + user.ban_reason : ""));
   }
   await db.prepare("DELETE FROM login_guard WHERE username_lower = ?").bind(lower).run();
+  try {
+    const meRow = await db.prepare("SELECT show_online FROM users WHERE id = ?").bind(user.id).first();
+    const lastSeen = await db.prepare(
+      "SELECT MAX(last_seen_at) AS t FROM sessions WHERE user_id = ?").bind(user.id).first();
+    if ((!meRow || meRow.show_online !== 0) &&
+        (!lastSeen || !lastSeen.t || Date.now() - lastSeen.t > 600000)) {
+      const friends = await db.prepare(
+        "SELECT CASE WHEN user_id = ? THEN friend_id ELSE user_id END AS fid " +
+        "FROM friends WHERE status = 'accepted' AND (user_id = ? OR friend_id = ?)"
+      ).bind(user.id, user.id, user.id).all();
+      for (const f of friends.results || []) {
+        await notify(db, f.fid, "friend_online", "好友上线", user.nickname + " 上线了");
+      }
+    }
+  } catch (e) { /* 上线通知失败不阻塞登录 */ }
   const token = await createSession(db, user.id);
   const saved = await loadData(db, user.id);
   return json({ ok: true, token, user: publicUser(user), ...saved });
@@ -1791,6 +1806,14 @@ export async function onRequest(context) {
         const text = String(body.body || "").trim().slice(0, 500);
         if (!text) return fail(400, "消息不能为空");
         if (chatViolation(text)) return fail(400, "消息未通过审查（包含违规内容）");
+        if (user.role !== "developer" && !user.member) {
+          const today = await db.prepare(
+            "SELECT COUNT(*) AS n FROM dms WHERE from_id = ? AND created_at >= ?"
+          ).bind(user.id, startOfTodayBeijing(Date.now())).first();
+          if (today && today.n >= 50) {
+            return fail(429, "普通用户每日私信上限 50 条，会员不限");
+          }
+        }
         await env.DB.prepare("INSERT INTO dms (from_id, to_id, body, created_at) VALUES (?, ?, ?, ?)")
           .bind(user.id, otherId, text, Date.now()).run();
         await notify(env.DB, otherId, "dm", "新私聊消息", user.nickname + "：" + text.slice(0, 60));
