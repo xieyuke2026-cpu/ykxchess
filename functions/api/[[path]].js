@@ -167,7 +167,7 @@ async function authUser(db, request) {
   if (!match) return null;
   const row = await db
     .prepare(
-      "SELECT u.id, u.username, u.nickname, u.role, u.created_at, u.banned, u.ban_until, u.permissions, u.room_daily_limit, u.member, u.elo, s.expires_at, s.last_seen_at, s.token_hash " +
+      "SELECT u.id, u.uid, u.username, u.nickname, u.role, u.created_at, u.banned, u.ban_until, u.permissions, u.room_daily_limit, u.member, u.elo, s.expires_at, s.last_seen_at, s.token_hash " +
         "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?"
     )
     .bind(await sha256Hex(match[1].trim()))
@@ -190,7 +190,7 @@ async function authUser(db, request) {
 }
 
 function publicUser(row) {
-  return { id: row.id, username: row.username, nickname: row.nickname, role: row.role || "user", member: Boolean(row.member), elo: row.role === "developer" ? DEV_ELO : (row.elo || 1200), createdAt: row.created_at };
+  return { id: row.id, uid: row.uid || "", username: row.username, nickname: row.nickname, role: row.role || "user", member: Boolean(row.member), elo: row.role === "developer" ? DEV_ELO : (row.elo || 1200), createdAt: row.created_at };
 }
 
 async function loadData(db, userId) {
@@ -236,10 +236,11 @@ async function handleRegister(db, request) {
   try {
     inserted = await db
       .prepare(
-        "INSERT INTO users (username, username_lower, nickname, salt, pass_hash, iterations, created_at) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO users (username, username_lower, nickname, salt, pass_hash, iterations, created_at, uid) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
       )
-      .bind(username, lower, nickname, salt, hash, PBKDF2_ITERATIONS, now)
+      .bind(username, lower, nickname, salt, hash, PBKDF2_ITERATIONS, now,
+        String(100000 + Math.floor(Math.random() * 900000)))
       .run();
   } catch {
     return fail(409, "该用户名已被注册");
@@ -848,7 +849,12 @@ async function handleAdminOverview(db, request) {
         "(SELECT COUNT(*) FROM rooms) AS rooms, " +
         "(SELECT COUNT(*) FROM rooms WHERE status='active') AS active_rooms, " +
         "(SELECT COUNT(*) FROM rooms WHERE status='waiting') AS waiting_rooms, " +
-        "(SELECT COUNT(*) FROM user_data) AS data_rows"
+        "(SELECT COUNT(*) FROM user_data) AS data_rows, " +
+        "(SELECT COUNT(*) FROM push_subscriptions) AS push_subs, " +
+        "(SELECT COUNT(*) FROM friends WHERE status='accepted') AS friendships, " +
+        "(SELECT COUNT(*) FROM reports WHERE status='open') AS open_reports, " +
+        "(SELECT COUNT(*) FROM notifications WHERE is_read=0) AS unread_notifs, " +
+        "(SELECT COUNT(*) FROM messages) AS messages"
     )
     .bind(now)
     .first();
@@ -860,7 +866,7 @@ async function handleAdminUsers(db, request) {
   if (error) return error;
   const rows = await db
     .prepare(
-      "SELECT u.id, u.username, u.nickname, u.role, u.created_at, u.banned, u.ban_reason, u.ban_until, " +
+      "SELECT u.id, u.uid, u.username, u.nickname, u.role, u.created_at, u.banned, u.ban_reason, u.ban_until, " +
         "u.permissions, u.room_daily_limit, u.member, u.member_application, u.chat_muted, u.chat_muted_until, u.elo, u.online_games, " +
         "(SELECT COUNT(*) FROM rooms r WHERE r.created_by = u.id AND r.created_at >= ?) AS rooms_today, " +
         "(SELECT locked_until FROM login_guard g WHERE g.username_lower = u.username_lower) AS locked_until, " +
@@ -1061,7 +1067,7 @@ async function handleLeaderboard(db, request) {
   const user = await authUser(db, request);
   const rows = await db
     .prepare(
-      "SELECT id, username, nickname, role, member, elo, online_games, online_wins, online_draws, online_losses " +
+      "SELECT id, uid, username, nickname, role, member, elo, online_games, online_wins, online_draws, online_losses " +
       "FROM users WHERE online_games > 0 AND banned = 0 ORDER BY elo DESC, online_games DESC LIMIT 50"
     )
     .all();
@@ -1091,7 +1097,7 @@ async function handleLeaderboard(db, request) {
   return json({
     ok: true,
     leaders: leaders.map((r, i) => ({
-      rank: i + 1, id: r.id, username: r.username, nickname: r.nickname,
+      rank: i + 1, id: r.id, uid: r.uid || "", username: r.username, nickname: r.nickname,
       role: r.role || "user", member: Boolean(r.member), elo: r.displayElo,
       games: r.online_games, wins: r.online_wins, draws: r.online_draws, losses: r.online_losses,
     })),
@@ -1529,7 +1535,7 @@ async function handleFriends(db, request) {
   if (!user) return fail(401, "登录已过期，请重新登录");
   if (request.method === "GET") {
     const rows = await db.prepare(
-      "SELECT f.id, f.status, f.user_id, f.friend_id, u.username, u.nickname, u.role, u.member, u.elo " +
+      "SELECT f.id, f.status, f.user_id, f.friend_id, u.username, u.nickname, u.role, u.member, u.elo, u.uid " +
       "FROM friends f JOIN users u ON u.id = CASE WHEN f.user_id = ? THEN f.friend_id ELSE f.user_id END " +
       "WHERE f.user_id = ? OR f.friend_id = ? ORDER BY f.created_at DESC"
     ).bind(user.id, user.id, user.id).all();
@@ -1538,14 +1544,17 @@ async function handleFriends(db, request) {
       direction: r.user_id === user.id ? "outgoing" : "incoming",
       userId: r.user_id === user.id ? r.friend_id : r.user_id,
       username: r.username, nickname: r.nickname, role: r.role,
-      member: Boolean(r.member), elo: r.role === "developer" ? 676767 : r.elo,
+      member: Boolean(r.member), elo: r.role === "developer" ? 676767 : r.elo, uid: r.uid || "",
     }));
     return json({ ok: true, friends: list });
   }
   const body = (await readJson(request)) || {};
   if (body.action === "add") {
     const name = String(body.username || "").trim();
-    const target = await db.prepare("SELECT id, username FROM users WHERE username_lower = ?")
+    const target = await db.prepare(
+      /^\d{6}$/.test(String(body.username || "").trim())
+        ? "SELECT id, username FROM users WHERE uid = ?"
+        : "SELECT id, username FROM users WHERE username_lower = ?")
       .bind(name.toLowerCase()).first();
     if (!target) return fail(404, "找不到这个用户");
     if (target.id === user.id) return fail(400, "不能加自己");
@@ -1556,6 +1565,14 @@ async function handleFriends(db, request) {
     await db.prepare("INSERT INTO friends (user_id, friend_id, status, created_at) VALUES (?, ?, 'pending', ?)")
       .bind(user.id, target.id, Date.now()).run();
     await notify(db, target.id, "friend", "好友申请", user.nickname + " 想加你为好友");
+    return json({ ok: true });
+  }
+  if (body.action === "challenge") {
+    const targetId = Number(body.userId);
+    const code = String(body.code || "").toUpperCase();
+    if (!targetId || !code) return fail(400, "参数不完整");
+    await notify(db, targetId, "challenge", "对战邀请",
+      user.nickname + " 邀请你对战，邀请码 " + code + "，在联机页输入邀请码加入");
     return json({ ok: true });
   }
   if (body.action === "accept" || body.action === "remove") {
@@ -1727,6 +1744,17 @@ export async function onRequest(context) {
     if (path === "/api/member/apply" && request.method === "POST") return await handleMemberApply(env.DB, request);
     if (path === "/api/notifications" && request.method === "GET") return await handleNotifications(env.DB, request);
     if (path === "/api/push/subscribe") return await handlePushSubscribe(env.DB, request, env);
+    if (path.startsWith("/api/users/") && request.method === "GET") {
+      const uid = path.slice("/api/users/".length);
+      const row = await env.DB.prepare(
+        "SELECT id, uid, username, nickname, role, member, elo, online_games, created_at FROM users WHERE uid = ? AND banned = 0"
+      ).bind(uid).first();
+      if (!row) return fail(404, "用户不存在");
+      return json({ ok: true, user: { id: row.id, uid: row.uid, username: row.username,
+        nickname: row.nickname, role: row.role || "user", member: Boolean(row.member),
+        elo: row.role === "developer" ? DEV_ELO : (row.elo || 1200),
+        games: row.online_games || 0, createdAt: row.created_at } });
+    }
     if (path === "/api/notifications/read" && request.method === "POST") return await handleNotificationsRead(env.DB, request);
     if (path === "/api/auth/change-password" && request.method === "POST") return await handleChangePassword(env.DB, request);
     const roomMatch = path.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(move|resign|draw|rematch|spectate|chat|cancel))?$/);

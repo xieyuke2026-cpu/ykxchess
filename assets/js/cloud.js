@@ -194,7 +194,7 @@
   function adoptSession(data) {
     lsSet(TOKEN_KEY, data.token); cookieSet("ykx-chess-token", data.token);
     state.username = data.user.username;
-        state.userId = data.user.id || null;
+        state.userId = data.user.id || null; state.uid = data.user.uid || null;
     state.version = data.version || 0;
     state.error = null;
     withRemote(function () {
@@ -271,7 +271,7 @@
           return false;
         }
         state.username = data.user.username;
-        state.userId = data.user.id || null;
+        state.userId = data.user.id || null; state.uid = data.user.uid || null;
         state.version = data.version || 0;
         withRemote(function () {
           Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role, data.user.member);
@@ -348,7 +348,7 @@
       }
       if ((data.version || 0) > state.version) {
         state.username = data.user.username;
-        state.userId = data.user.id || null;
+        state.userId = data.user.id || null; state.uid = data.user.uid || null;
         state.version = data.version || 0;
         withRemote(function () {
           Store.ensureCloudUser(data.user.username, data.user.nickname, data.user.createdAt, data.user.role, data.user.member);

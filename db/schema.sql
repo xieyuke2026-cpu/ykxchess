@@ -154,3 +154,4 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   auth TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
+-- users.uid: 6-digit unique public UID (ALTER TABLE users ADD COLUMN uid TEXT; CREATE UNIQUE INDEX idx_users_uid ON users(uid);)

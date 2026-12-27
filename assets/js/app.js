@@ -179,6 +179,15 @@
   function finishGame(result, reason) {
     var g = S.game;
     if (!g || g.result) { return; }
+    if (g.puzzleIdx !== undefined && result === "1-0") {
+      try {
+        var solved = JSON.parse(localStorage.getItem("ykx-chess.puzzleSolved") || "[]");
+        if (solved.indexOf(g.puzzleIdx) < 0) {
+          solved.push(g.puzzleIdx);
+          localStorage.setItem("ykx-chess.puzzleSolved", JSON.stringify(solved));
+        }
+      } catch (e) { /* ignore */ }
+    }
     if (g.mode === "online") {
       g.result = result;
       g.reason = reason || "";
@@ -1285,7 +1294,10 @@
           : f.direction === "incoming" ? "请求加你为好友" : "等待对方同意";
         return '<div style="display:flex;gap:8px;align-items:center;padding:6px 0">' +
           '<span style="flex:1"><strong>' + esc(f.nickname) + '</strong> @' + esc(f.username) +
+          (f.uid ? ' <span class="dim">UID ' + esc(f.uid) + '</span>' : "") +
           ' <span class="dim">' + state + '</span></span>' +
+          (f.status === "accepted"
+            ? '<button class="btn primary" data-friend-challenge="' + f.userId + '">挑战</button>' : "") +
           (f.status !== "accepted" && f.direction === "incoming"
             ? '<button class="btn primary" data-friend-accept="' + f.id + '">同意</button>' : "") +
           '<button class="btn ghost" data-friend-remove="' + f.id + '">' +
@@ -1294,7 +1306,7 @@
       panel.innerHTML = '<div class="setup-title">好友</div>' +
         (rows || '<div class="dim" style="padding:6px 0">还没有好友，输入用户名添加。</div>') +
         '<div style="display:flex;gap:8px;margin-top:10px">' +
-        '<input class="input" id="friendName" placeholder="输入用户名" />' +
+        '<input class="input" id="friendName" placeholder="输入用户名或 6 位 UID" />' +
         '<button class="btn" id="friendAddBtn" style="flex:0 0 auto">添加好友</button></div>';
       el("friendAddBtn").addEventListener("click", function () {
         var name = el("friendName").value.trim();
@@ -1308,6 +1320,22 @@
         b.addEventListener("click", function () {
           Cloud.api("/api/friends", "POST", { action: "accept", id: Number(b.getAttribute("data-friend-accept")) })
             .then(renderFriends);
+        });
+      });
+      UI.qsa("[data-friend-challenge]", panel).forEach(function (b) {
+        b.addEventListener("click", function () {
+          Cloud.api("/api/rooms", "POST", { side: "white", timeMinutes: 0, isPublic: false })
+            .then(function (r) {
+              if (!r.ok) { UI.toast(r.error || "创建房间失败"); return; }
+              return Cloud.api("/api/friends", "POST", {
+                action: "challenge",
+                userId: Number(b.getAttribute("data-friend-challenge")),
+                code: r.room.code
+              }).then(function () {
+                UI.toast("挑战已发送，邀请码 " + r.room.code);
+                enterRoom(r.room);
+              });
+            });
         });
       });
       UI.qsa("[data-friend-remove]", panel).forEach(function (b) {
@@ -1328,7 +1356,7 @@
   function startPuzzle(idx) {
     var p = idx !== undefined ? PUZZLES[idx] : dailyPuzzle();
     newGame({ mode: "pve", fen: p.fen, side: "white", difficulty: 4, timeMinutes: 0 });
-    if (S.game) { S.game.puzzle = p.title; }
+    if (S.game) { S.game.puzzle = p.title; S.game.puzzleIdx = PUZZLES.indexOf(p); }
     go("game");
     UI.toast("谜题：" + p.title + "，白方一步将杀（提示：" + p.hint + "）");
   }
@@ -1337,10 +1365,12 @@
     var box = el("puzzleList");
     if (!box) { return; }
     var daily = dailyPuzzle();
+    var solved = [];
+    try { solved = JSON.parse(localStorage.getItem("ykx-chess.puzzleSolved") || "[]"); } catch (e) { }
     box.innerHTML = PUZZLES.map(function (p, i) {
       return '<button class="entry-card" data-puzzle="' + i + '">' +
         '<span class="entry-top"><span class="entry-ico">' + icon("puzzle") + '</span>' +
-        '<span class="entry-tag">' + (p === daily ? "今日谜题" : "难度 " + p.level) + '</span></span>' +
+        '<span class="entry-tag">' + (solved.indexOf(i) >= 0 ? "✓ 已通过" : p === daily ? "今日谜题" : "难度 " + p.level) + '</span></span>' +
         '<span class="entry-title">第 ' + (i + 1) + ' 题 · ' + esc(p.title) + '</span>' +
         '<span class="entry-desc">白方一步将杀</span></button>';
     }).join("");
@@ -2291,7 +2321,7 @@
         "<div><h3>" + esc(user.nickname) +
         badgeHtml(user.role, user.member) +
         '</h3><p class="dim">@' + esc(user.username) +
-        (window.Cloud && Cloud.state && Cloud.state.userId ? " · ID " + Cloud.state.userId : "") +
+        (window.Cloud && Cloud.state && Cloud.state.uid ? " · UID " + Cloud.state.uid : "") +
         " · 注册于 " + esc(UI.fmtTime(user.createdAt)) + "</p></div></div>" +
         '<div class="stat-row">' +
         '<div class="stat-card"><div class="k">ELO</div><div class="v">' + user.elo + '</div><div class="d">与 AI 对局结算</div></div>' +
