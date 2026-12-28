@@ -107,11 +107,6 @@
 
   var boardCtx = null;
 
-  function pieceImg(set, code, cls) {
-    var src = window.Store ? window.Store.pieceSrc(set, code) : "assets/pieces/chessnut/" + code + ".svg";
-    return '<img class="' + (cls || "piece") + '" src="' + esc(src) + '" alt="" draggable="false" />';
-  }
-
   /**
    * 绑定棋盘容器事件（区域代理，只绑一次）
    * handlers: { onSquareClick(r,c), onDragStart(r,c), onDrop(r,c) }
@@ -280,10 +275,6 @@
     return h > 0 ? (h + ":" + p2(m) + ":" + p2(ss)) : (p2(m) + ":" + p2(ss));
   }
 
-  function fenOf(st) {
-    try { return window.ChessEngine.fenFromState(st); } catch (e) { return "—"; }
-  }
-
   function copyText(text, okMsg) {
     var done = function () { toast(okMsg || "已复制到剪贴板"); };
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -332,7 +323,10 @@
     t = t.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     t = t.replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
     t = t.replace(/~~([^~]+)~~/g, "<del>$1</del>");
-    t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    t = t.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (m, txt, url) {
+      return /^(https?:|mailto:|#)/i.test(url)
+        ? '<a href="' + url + '" target="_blank" rel="noopener">' + txt + "</a>" : txt;
+    });
     return t;
   }
 
@@ -503,9 +497,7 @@
     setDragging: setDragging,
     paintBoard: paintBoard,
     paintCoords: paintCoords,
-    pieceImg: pieceImg,
     formatClock: formatClock,
-    fenOf: fenOf,
     copyText: copyText,
     download: download,
     fmtTime: fmtTime,

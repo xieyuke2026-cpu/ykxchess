@@ -161,6 +161,40 @@
     avatarIndex: 0
   };
 
+  // 导入/云快照的数值字段强转，防脏数据进 innerHTML
+  function sanitizeSettings(st) {
+    if (!st || typeof st !== "object") { return st; }
+    var num = function (v, d, lo, hi) {
+      var n = Number(v);
+      return isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d;
+    };
+    st.panelOpacity = num(st.panelOpacity, 0.94, 0.3, 1);
+    st.fontScale = num(st.fontScale, 1, 0.7, 1.6);
+    st.difficulty = Math.round(num(st.difficulty, 2, 0, 4));
+    st.timeMinutes = Math.round(num(st.timeMinutes, 0, 0, 180));
+    st.analysisDepth = Math.round(num(st.analysisDepth, 6, 1, 30));
+    st.analysisTimeMs = Math.round(num(st.analysisTimeMs, 2000, 100, 60000));
+    st.avatarIndex = Math.round(num(st.avatarIndex, 0, 0, 99));
+    return st;
+  }
+  function sanitizeStats(stats) {
+    if (!stats || typeof stats !== "object") { return stats; }
+    ["games", "wins", "losses", "draws"].forEach(function (k) {
+      var n = Number(stats[k]);
+      stats[k] = isFinite(n) && n > 0 ? Math.floor(n) : 0;
+    });
+    return stats;
+  }
+  function sanitizeGameLib(list) {
+    if (!Array.isArray(list)) { return list; }
+    return list.filter(function (g) { return g && typeof g === "object"; })
+      .map(function (g) {
+        var m = Number(g.moves); g.moves = isFinite(m) && m > 0 ? Math.floor(m) : 0;
+        var at = Number(g.at); g.at = isFinite(at) ? at : 0;
+        return g;
+      });
+  }
+
   var state = {
     settings: Object.assign({}, DEFAULT_SETTINGS),
     users: [],
@@ -189,7 +223,7 @@
     var data;
     try { data = JSON.parse(raw); } catch (e) { return; }
     if (!data || typeof data !== "object") { return; }
-    state.settings = Object.assign({}, DEFAULT_SETTINGS, data.settings || {});
+    state.settings = sanitizeSettings(Object.assign({}, DEFAULT_SETTINGS, data.settings || {}));
     migrateDark();
     state.users = Array.isArray(data.users) ? data.users : [];
     state.currentUser = data.currentUser || null;
@@ -348,11 +382,6 @@
 
   function heatCount() { return Object.keys(state.heat).length; }
 
-  function loadGameIntoLibrary(payload) {
-    var rec = addGame(payload);
-    return rec;
-  }
-
   function clearLibrary() { state.gameLib = []; persist(); }
 
   function clearAll() {
@@ -379,8 +408,8 @@
     var data;
     try { data = JSON.parse(text); } catch (e) { return { ok: false, error: "JSON 解析失败" }; }
     if (!data || typeof data !== "object") { return { ok: false, error: "内容格式不正确" }; }
-    if (data.settings) { state.settings = Object.assign({}, DEFAULT_SETTINGS, data.settings); }
-    if (Array.isArray(data.gameLib)) { state.gameLib = data.gameLib; }
+    if (data.settings) { state.settings = sanitizeSettings(Object.assign({}, DEFAULT_SETTINGS, data.settings)); }
+    if (Array.isArray(data.gameLib)) { state.gameLib = sanitizeGameLib(data.gameLib); }
     if (data.heat && typeof data.heat === "object") { state.heat = data.heat; }
     persist();
     applyTheme();
@@ -410,7 +439,7 @@
     if (!data || typeof data !== "object") { return; }
     if (data.settings) {
       var localDark = state.settings.darkMode;
-      state.settings = Object.assign({}, DEFAULT_SETTINGS, data.settings);
+      state.settings = sanitizeSettings(Object.assign({}, DEFAULT_SETTINGS, data.settings));
       migrateDark(true);
       // 深浅是设备本地偏好，云端快照不覆盖（迁移未完成时除外）
       try {
@@ -422,12 +451,12 @@
       if (data.profile.nickname) { u.nickname = data.profile.nickname; }
       if (typeof data.profile.elo === "number") { u.elo = data.profile.elo; }
       if (typeof data.profile.avatarIndex === "number") { u.avatarIndex = data.profile.avatarIndex; }
-      if (data.profile.stats) { u.stats = data.profile.stats; }
+      if (data.profile.stats) { u.stats = sanitizeStats(data.profile.stats); }
     }
     if (Array.isArray(data.gameLib)) {
       var seen = {};
       var merged = [];
-      state.gameLib.concat(data.gameLib).forEach(function (g) {
+      state.gameLib.concat(sanitizeGameLib(data.gameLib)).forEach(function (g) {
         var id = g && g.id ? g.id : null;
         if (id && seen[id]) { return; }
         if (id) { seen[id] = true; }

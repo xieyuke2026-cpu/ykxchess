@@ -59,6 +59,8 @@ export async function sendPush(env, sub, payload) {
 
   const res = await fetch(sub.endpoint, {
     method: "POST",
+    redirect: "manual",
+    signal: AbortSignal.timeout(5000),
     headers: {
       Authorization: "vapid t=" + jwt + ", k=" + env.VAPID_PUBLIC,
       "Content-Encoding": "aes128gcm",

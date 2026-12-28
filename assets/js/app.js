@@ -3,14 +3,14 @@
    页面：首页 / 对局 / 残局训练 / AI 算法说明 / AI 测试台 / 设置 / 账号
    依赖（经典脚本，按 index.html 顺序加载）：
      icons.js（window.ICONS）、content.js（window.AIINFO_MD）、
-     engine.js（window.ChessEngine）、engine-src.js（Worker 源码字符串）、
+     engine.js（window.ChessEngine）、
      store.js（window.Store）、engine-client.js（window.EngineClient）、
      ui.js（window.UI）
    引擎计算走 Web Worker（EngineClient），合法走法等轻量判断走主线程。
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.28.1";
+  window.__APP_VERSION = "1.28.2";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;

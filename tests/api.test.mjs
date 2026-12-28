@@ -39,6 +39,9 @@ function fakeDb() {
             data_rows: data.size,
           };
         }
+        if (sql.includes("FROM users WHERE uid")) {
+          return users.find((u) => u.uid === args[0]) || null;
+        }
         if (sql.includes("FROM users WHERE username_lower")) {
           return users.find((u) => u.username_lower === args[0]) || null;
         }
@@ -87,7 +90,7 @@ function fakeDb() {
           return n == null ? null : { count: n };
         }
         if (sql.includes("FROM settings")) {
-          const v = settings.get("maintenance");
+          const v = settings.get(sql.includes("'activities'") ? "activities" : "maintenance");
           return v == null ? null : { value: v };
         }
         if (sql.includes("FROM room_creations")) {
@@ -148,23 +151,23 @@ function fakeDb() {
         }
         if (sql.startsWith("UPDATE rooms SET white_id = ?") || sql.startsWith("UPDATE rooms SET black_id = ?")) {
           const side = sql.includes("white_id") ? "white" : "black";
-          const row = rooms.find((r) => r.id === args[4]);
+          const row = rooms.find((r) => r.id === args[args.length - 1]);
           if (!row || row.status !== "waiting" || row[side + "_id"]) return { meta: { changes: 0 } };
           row[side + "_id"] = args[0];
           row[side + "_name"] = args[1];
           row.status = "active";
           row.last_move_at = args[2];
-          row.updated_at = args[3];
+          row.updated_at = args[3] ?? args[2];
           row.version += 1;
           return { meta: { changes: 1 } };
         }
         if (sql.startsWith("INSERT INTO users")) {
-          const [username, username_lower, nickname, salt, pass_hash, iterations, created_at] = args;
+          const [username, username_lower, nickname, salt, pass_hash, iterations, created_at, uid] = args;
           if (users.some((u) => u.username_lower === username_lower)) {
             throw new Error("UNIQUE constraint failed");
           }
           const id = nextId++;
-          users.push({ id, username, username_lower, nickname, salt, pass_hash, iterations, created_at, elo: 1200, online_games: 0, online_wins: 0, online_draws: 0, online_losses: 0, member: 0 });
+          users.push({ id, username, username_lower, nickname, salt, pass_hash, iterations, created_at, uid, elo: 1200, online_games: 0, online_wins: 0, online_draws: 0, online_losses: 0, member: 0 });
           return { meta: { last_row_id: id } };
         }
         if (sql.startsWith("INSERT INTO sessions")) {
@@ -198,6 +201,12 @@ function fakeDb() {
           cols.forEach((c, i) => { row[c] = args[i]; });
           rooms.push(row);
           return { meta: { last_row_id: row.id } };
+        }
+        if (sql.startsWith("UPDATE rooms SET elo_applied = 1")) {
+          const row = rooms.find((r) => r.id === args[0]);
+          if (!row || row.elo_applied) return { meta: { changes: 0 } };
+          row.elo_applied = 1;
+          return { meta: { changes: 1 } };
         }
         if (sql.startsWith("UPDATE rooms SET")) {
           const cols = ["white_id","black_id","white_name","black_name","fen","moves","turn","status","result","reason","draw_offer_by","white_ms","black_ms","last_move_at","rematch_code","updated_at","version","elo_applied"];

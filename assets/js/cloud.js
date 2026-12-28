@@ -73,7 +73,7 @@
   }
   function cookieSet(name, value) {
     document.cookie = name + "=" + encodeURIComponent(value) +
-      "; max-age=" + 30 * 86400 + "; path=/; SameSite=Lax";
+      "; max-age=" + 30 * 86400 + "; path=/; SameSite=Lax; Secure";
   }
   function token() {
     var t = lsGet(TOKEN_KEY);
@@ -248,7 +248,7 @@
       if (expired) { state.sessionExpiredAt = Date.now(); }
       lsSet(TOKEN_KEY, null);
       lsSet(META_KEY, null);
-      document.cookie = "ykx-chess-token=; max-age=0; path=/; SameSite=Lax";
+      document.cookie = "ykx-chess-token=; max-age=0; path=/; SameSite=Lax; Secure";
       state.username = null;
       state.version = 0;
       state.lastSyncAt = null;

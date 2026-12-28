@@ -4,7 +4,7 @@
  * Negamax + Alpha-Beta 搜索、迭代加深、换位表、开局库、残局知识、
  * perft 自测、FEN / SAN / PGN 记谱与复盘评分。
  * 本文件是引擎的唯一真值来源：浏览器主线程、Web Worker
- * （assets/js/engine-src.js，由 tools/build.mjs 生成）与 Node 测试共用。
+ * （assets/js/engine-worker.js）与 Node 测试共用。
  * 桥接层 API 见文件末尾的 ChessEngine 导出。
  */
 

@@ -36,7 +36,7 @@ CI 会跑同样的检查，生成文件不同步会直接红。
 | 数据库表结构 | `db/schema.sql`（线上 D1 需手动 ALTER，见 DEPLOY.md） |
 | 双语翻译 | `assets/js/i18n.js` 词典 |
 
-`assets/js/engine-src.js` 与 `assets/js/content.js` 是生成文件，**不要手改**。
+`assets/js/content.js` 是生成文件，**不要手改**。
 
 引擎改动请补测试（`tests/engine.test.mjs`）：走法生成改动至少对 perft 基线（初始局面 20 / 400 / 8902，Kiwipete 48 / 2039），搜索改动给一个能验证的局面（如一步杀）。
 

@@ -1,7 +1,7 @@
 {
   "name": "ykx-chess",
   "short_name": "ykx-chess",
-  "description": "Free online chess with a hand-written engine",
+  "description": "Free online chess with a self-trained NNUE engine",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",

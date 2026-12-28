@@ -167,7 +167,7 @@ async function authUser(db, request) {
   if (!match) return null;
   const row = await db
     .prepare(
-      "SELECT u.id, u.uid, u.username, u.nickname, u.role, u.created_at, u.banned, u.ban_until, u.permissions, u.room_daily_limit, u.member, u.member_until, u.elo, u.equipped_title, s.expires_at, s.last_seen_at, s.token_hash " +
+      "SELECT u.id, u.uid, u.username, u.nickname, u.role, u.created_at, u.banned, u.ban_until, u.permissions, u.room_daily_limit, u.member, u.member_until, u.elo, u.equipped_title, u.chat_muted, u.chat_muted_until, s.expires_at, s.last_seen_at, s.token_hash " +
         "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?"
     )
     .bind(await sha256Hex(match[1].trim()))
@@ -225,8 +225,9 @@ async function handleRegister(db, request) {
   const nickname = String(body.nickname || "").trim().slice(0, 24) || username;
   const nameErr = validateUsername(username);
   if (nameErr) return fail(400, nameErr);
-  if (/开发者|官方|管理员|admin|official|ykx-?chess|system/i.test(nickname)) {
-    return fail(400, "昵称包含保留词，换一个吧");
+  if (/开发者|官方|管理员|admin|official|ykx-?chess|system/i.test(nickname) ||
+      /开发者|官方|管理员|admin|official|ykx-?chess|system/i.test(username)) {
+    return fail(400, "用户名或昵称包含保留词，换一个吧");
   }
   const pwErr = validatePassword(body.password);
   if (pwErr) return fail(400, pwErr);
@@ -235,22 +236,28 @@ async function handleRegister(db, request) {
   const exists = await db.prepare("SELECT id FROM users WHERE username_lower = ?").bind(lower).first();
   if (exists) return fail(409, "该用户名已被注册");
 
-  const newUid = String(100000 + Math.floor(Math.random() * 900000));
   const salt = randomHex(16);
   const hash = await hashPassword(body.password, salt, PBKDF2_ITERATIONS);
   const now = Date.now();
-  let inserted;
-  try {
-    inserted = await db
-      .prepare(
-        "INSERT INTO users (username, username_lower, nickname, salt, pass_hash, iterations, created_at, uid) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-      )
-      .bind(username, lower, nickname, salt, hash, PBKDF2_ITERATIONS, now, newUid)
-      .run();
-  } catch {
-    return fail(409, "该用户名已被注册");
+  let inserted = null;
+  let newUid = "";
+  for (let attempt = 0; attempt < 8 && !inserted; attempt++) {
+    newUid = String(100000 + Math.floor(Math.random() * 900000));
+    const uidTaken = await db.prepare("SELECT id FROM users WHERE uid = ?").bind(newUid).first();
+    if (uidTaken) continue;
+    try {
+      inserted = await db
+        .prepare(
+          "INSERT INTO users (username, username_lower, nickname, salt, pass_hash, iterations, created_at, uid) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        )
+        .bind(username, lower, nickname, salt, hash, PBKDF2_ITERATIONS, now, newUid)
+        .run();
+    } catch (e) {
+      if (!/uid/i.test(String(e && e.message || e))) return fail(409, "该用户名已被注册");
+    }
   }
+  if (!inserted) return fail(500, "注册失败，稍后再试");
   const userId = inserted.meta.last_row_id;
   const inviteUid = String(body.inviteUid || "").trim();
   if (/^\d{6}$/.test(inviteUid)) {
@@ -961,6 +968,23 @@ async function handleAdminDeleteUser(db, request, id) {
   if (target) {
     await db.prepare("DELETE FROM login_guard WHERE username_lower = ?").bind(target.username_lower).run();
   }
+  for (const sql of [
+    "DELETE FROM friends WHERE user_id = ? OR friend_id = ?",
+    "DELETE FROM dms WHERE from_id = ? OR to_id = ?",
+    "DELETE FROM push_subscriptions WHERE user_id = ?",
+    "DELETE FROM reports WHERE reporter_id = ? OR target_id = ?",
+    "DELETE FROM activity_progress WHERE user_id = ?",
+    "DELETE FROM user_titles WHERE user_id = ?",
+    "DELETE FROM user_puzzle_done WHERE user_id = ?",
+    "DELETE FROM suggestions WHERE user_id = ?",
+    "DELETE FROM nnue_usage WHERE user_id = ?",
+    "DELETE FROM elo_history WHERE user_id = ?",
+    "DELETE FROM room_creations WHERE user_id = ?",
+    "UPDATE users SET invited_by = NULL WHERE invited_by = ?",
+  ]) {
+    const binds = (sql.match(/\?/g) || []).length;
+    await db.prepare(sql).bind(...Array(binds).fill(Number(id))).run().catch(() => {});
+  }
   await db.prepare("DELETE FROM users WHERE id = ?").bind(Number(id)).run();
   await adminLog(db, user.username, "删除用户", "user#" + id,
     target ? target.username_lower : "");
@@ -1075,8 +1099,15 @@ async function applyRoomElo(db, row) {
   if (row.status !== "finished" || row.elo_applied) return;
   if (!row.white_id || !row.black_id || !row.result) return;
   const moves = parseMoves(row);
+  if (moves.length < 4) { row.elo_applied = 1; return; } // 太短的局不计分，防刷分
+  // 原子抢占结算权，防并发重复结算
+  try {
+    const claim = await db.prepare(
+      "UPDATE rooms SET elo_applied = 1 WHERE id = ? AND COALESCE(elo_applied, 0) = 0"
+    ).bind(row.id).run();
+    if (!claim.meta || !claim.meta.changes) { row.elo_applied = 1; return; }
+  } catch (e) { return; }
   row.elo_applied = 1;
-  if (moves.length < 4) return; // 太短的局不计分，防刷分
   const white = await db.prepare("SELECT id, elo, online_games FROM users WHERE id = ?").bind(row.white_id).first();
   const black = await db.prepare("SELECT id, elo, online_games FROM users WHERE id = ?").bind(row.black_id).first();
   if (!white || !black) return;
@@ -1298,12 +1329,16 @@ async function handleMatchmaking(db, request) {
   const others = rows.filter((r) => r.white_id !== user.id && r.black_id !== user.id);
   const target = others.find((r) => r.time_minutes === timeMinutes) || others[0];
   if (target) {
-    if (!target.white_id) { target.white_id = user.id; target.white_name = user.nickname; }
-    else { target.black_id = user.id; target.black_name = user.nickname; }
-    target.status = "active";
-    target.last_move_at = Date.now();
-    await saveRoom(db, target);
-    return json({ ok: true, matched: true, room: publicRoom(target, user.id) });
+    const sideCol = !target.white_id ? "white" : "black";
+    const claim = await db.prepare(
+      "UPDATE rooms SET " + sideCol + "_id = ?, " + sideCol + "_name = ?, status = 'active', last_move_at = ? " +
+      "WHERE id = ? AND status = 'waiting' AND " + sideCol + "_id IS NULL"
+    ).bind(user.id, user.nickname, Date.now(), target.id).run();
+    if (claim.meta && claim.meta.changes) {
+      const fresh = await loadRoom(db, target.code);
+      return json({ ok: true, matched: true, room: publicRoom(fresh || target, user.id) });
+    }
+    // 被别人抢先匹配，落到下面新建等待房
   }
   const limitErr = await checkRoomCreation(db, user);
   if (limitErr) return fail(429, limitErr);
@@ -1502,11 +1537,13 @@ async function notify(db, userId, type, title, body) {
         "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?"
       ).bind(Number(userId)).all();
       for (const sub of subs.results || []) {
-        const status = await sendPush(pushEnv, sub,
-          JSON.stringify({ title, body: body || "" }));
-        if (status === 404 || status === 410) {
-          await db.prepare("DELETE FROM push_subscriptions WHERE id = ?").bind(sub.id).run();
-        }
+        try {
+          const status = await sendPush(pushEnv, sub,
+            JSON.stringify({ title, body: body || "" }));
+          if (status === 404 || status === 410) {
+            await db.prepare("DELETE FROM push_subscriptions WHERE id = ?").bind(sub.id).run();
+          }
+        } catch (e) { /* 单条订阅失败不影响其余 */ }
       }
     }
   } catch (e) { /* 推送失败不影响主操作 */ }
@@ -1518,7 +1555,7 @@ async function handlePushSubscribe(db, request, env) {
   if (request.method === "GET") {
     return json({ ok: true, publicKey: env.VAPID_PUBLIC || "" });
   }
-  const body = await readJson(request);
+  const body = (await readJson(request)) || {};
   if (body.action === "unsubscribe") {
     await db.prepare("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?")
       .bind(String(body.endpoint || ""), user.id).run();
@@ -1527,10 +1564,27 @@ async function handlePushSubscribe(db, request, env) {
   const sub = body.subscription || {};
   const keys = sub.keys || {};
   if (!sub.endpoint || !keys.p256dh || !keys.auth) return fail(400, "订阅信息不完整");
+  const endpoint = String(sub.endpoint);
+  let epUrl = null;
+  try { epUrl = new URL(endpoint); } catch (e) { /* invalid */ }
+  const pushHostOk = epUrl && epUrl.protocol === "https:" && (
+    epUrl.hostname === "fcm.googleapis.com" ||
+    epUrl.hostname.endsWith(".push.apple.com") ||
+    epUrl.hostname === "updates.push.services.mozilla.com" ||
+    epUrl.hostname.endsWith(".notify.windows.com"));
+  if (!pushHostOk || endpoint.length > 1024 ||
+      String(keys.p256dh).length > 200 || String(keys.auth).length > 100) {
+    return fail(400, "订阅信息不完整");
+  }
+  const mine = await db.prepare(
+    "SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ? AND endpoint <> ?"
+  ).bind(user.id, endpoint).first();
+  if (mine && mine.n >= 5) return fail(429, "推送订阅设备过多");
   await db.prepare(
     "INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?) " +
-    "ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth"
-  ).bind(user.id, String(sub.endpoint), String(keys.p256dh), String(keys.auth), Date.now()).run();
+    "ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth " +
+    "WHERE push_subscriptions.user_id = excluded.user_id"
+  ).bind(user.id, endpoint, String(keys.p256dh), String(keys.auth), Date.now()).run();
   return json({ ok: true });
 }
 
@@ -1653,6 +1707,12 @@ async function handleFriends(db, request) {
     ).bind(user.id, target.id, target.id, user.id).first();
     if (existing) return fail(409, existing.status === "accepted" ? "已经是好友了" : "已发送过申请");
     if (user.role !== "developer") {
+      const pend = await db.prepare(
+        "SELECT COUNT(*) AS n FROM friends WHERE status = 'pending' AND user_id = ?"
+      ).bind(user.id).first();
+      if (pend && pend.n >= 30) return fail(429, "待处理的好友申请过多");
+    }
+    if (user.role !== "developer") {
       const cap = user.member ? 100 : 15;
       const cnt = await db.prepare(
         "SELECT COUNT(*) AS n FROM friends WHERE status = 'accepted' AND (user_id = ? OR friend_id = ?)"
@@ -1669,7 +1729,22 @@ async function handleFriends(db, request) {
   if (body.action === "challenge") {
     const targetId = Number(body.userId);
     const code = String(body.code || "").toUpperCase();
-    if (!targetId || !code) return fail(400, "参数不完整");
+    if (!targetId || targetId === user.id || !/^[A-Z0-9]{6}$/.test(code)) {
+      return fail(400, "参数不完整");
+    }
+    const rel = await db.prepare(
+      "SELECT id FROM friends WHERE status = 'accepted' AND " +
+      "((user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?))"
+    ).bind(user.id, targetId, targetId, user.id).first();
+    if (!rel) return fail(403, "只能邀请好友对战");
+    const room = await db.prepare(
+      "SELECT id FROM rooms WHERE code = ? AND status = 'waiting' AND (white_id = ? OR black_id = ?)"
+    ).bind(code, user.id, user.id).first();
+    if (!room) return fail(400, "房间不存在或已开始");
+    const recent = await db.prepare(
+      "SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND type = 'challenge' AND created_at >= ?"
+    ).bind(targetId, Date.now() - 60000).first();
+    if (recent && recent.n >= 5) return fail(429, "邀请太频繁，稍后再试");
     await notify(db, targetId, "challenge", "对战邀请",
       user.nickname + " 邀请你对战，邀请码 " + code + "，在联机页输入邀请码加入");
     return json({ ok: true });
@@ -1882,6 +1957,10 @@ async function grantMemberDays(db, userId, days) {
 
 // 受邀注册奖励：被邀请人 7 天会员，只发一次（标记列原子抢占，防重复）
 async function grantInviteeReward(db, userId) {
+  try {
+    const cfg = await getActivityConfig(db);
+    if (!activityOpen(cfg, "invite")) return null;
+  } catch (e) { return null; }
   try {
     const r = await db.prepare(
       "UPDATE users SET invite_reward_granted = 1 WHERE id = ? AND invited_by IS NOT NULL AND COALESCE(invite_reward_granted, 0) = 0"
@@ -2201,7 +2280,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.28.1", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.28.2", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
@@ -2274,15 +2353,15 @@ export async function onRequest(context) {
     if (path === "/api/users/search" && request.method === "GET") {
       const user = await authUser(env.DB, request);
       if (!user) return fail(401, "登录已过期，请重新登录");
-      const q = (new URL(request.url).searchParams.get("q") || "").trim();
+      const q = (new URL(request.url).searchParams.get("q") || "").trim().slice(0, 32);
       if (!q) return json({ ok: true, users: [] });
-      const like = "%" + q.toLowerCase() + "%";
+      const like = "%" + q.toLowerCase().replace(/[\\%_]/g, (c) => "\\" + c) + "%";
       const rows = await env.DB.prepare(
         "SELECT u.id, u.uid, u.username, u.nickname, u.role, u.member, u.elo, u.show_online, u.equipped_title, " +
         "(SELECT MAX(last_seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen_at, " +
         "(SELECT status FROM friends f WHERE (f.user_id = ? AND f.friend_id = u.id) OR (f.user_id = u.id AND f.friend_id = ?)) AS friend_status " +
         "FROM users u WHERE u.banned = 0 AND " +
-        "(u.uid = ? OR u.username_lower LIKE ? OR LOWER(u.nickname) LIKE ?) LIMIT 20"
+        "(u.uid = ? OR u.username_lower LIKE ? ESCAPE '\\' OR LOWER(u.nickname) LIKE ? ESCAPE '\\') LIMIT 20"
       ).bind(user.id, user.id, q, like, like).all();
       const now = Date.now();
       return json({ ok: true, users: (rows.results || []).map((r) => ({
@@ -2345,8 +2424,20 @@ export async function onRequest(context) {
         const text = String(body.body || "").trim().slice(0, 500);
         if (!text) return fail(400, "消息不能为空");
         if (chatViolation(text)) return fail(400, "消息未通过审查（包含违规内容）");
+        const other = await env.DB.prepare(
+          "SELECT id, banned FROM users WHERE id = ?").bind(otherId).first();
+        if (!other || other.banned) return fail(404, "用户不存在");
+        if (user.chat_muted && user.role !== "developer" &&
+            (!user.chat_muted_until || user.chat_muted_until > Date.now())) {
+          return fail(403, "你已被禁言");
+        }
+        const lastDm = await env.DB.prepare(
+          "SELECT MAX(created_at) AS t FROM dms WHERE from_id = ?").bind(user.id).first();
+        if (lastDm && lastDm.t && Date.now() - lastDm.t < 1000) {
+          return fail(429, "发送太快了，稍等一下");
+        }
         if (user.role !== "developer" && !user.member) {
-          const today = await db.prepare(
+          const today = await env.DB.prepare(
             "SELECT COUNT(*) AS n FROM dms WHERE from_id = ? AND created_at >= ?"
           ).bind(user.id, startOfTodayBeijing(Date.now())).first();
           if (today && today.n >= 50) {

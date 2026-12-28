@@ -7,7 +7,7 @@
 
 **在线游玩：** https://ykx-chess.pages.dev/（云端账号版；镜像 https://xieyuke2026-cpu.github.io/ykxchess/ ，部署说明见 [DEPLOY.md](DEPLOY.md)）
 
-> A dependency-free, browser-based chess app with a hand-written engine and
+> A dependency-free, browser-based chess app with a self-built engine and
 > a self-trained NNUE evaluation: play vs AI (5 levels) or a friend, train
 > basic endgames, solve daily puzzles with streaks, review games with
 > engine analysis, and import/export FEN & PGN. Online play, friends,
@@ -47,7 +47,7 @@ cd ykxchess
 npm start          # 零依赖静态服务器，默认 http://localhost:8787/
 ```
 
-也可以用任意静态服务器托管仓库根目录，或直接双击 `index.html`（`file://` 下同样可用，引擎 Worker 通过 Blob 创建）。
+也可以用任意静态服务器托管仓库根目录，或直接双击 `index.html`（`file://` 下同样可用，引擎自动回退主线程计算）。
 
 ## 开发
 
@@ -55,11 +55,11 @@ npm start          # 零依赖静态服务器，默认 http://localhost:8787/
 
 ```bash
 npm test           # 引擎与后端接口测试（perft / FEN / SAN / PGN / 搜索 / 账号同步）
-npm run build      # 重新生成 engine-src.js 与 content.js
+npm run build      # 重新生成 content.js
 npm run check      # 仓库完整性检查（引用文件、素材、旧名残留）
 ```
 
-改引擎（`assets/js/engine.js`）或算法文档（`docs/ai-algorithm.md`）后，记得跑 `npm run build` 同步生成文件，CI 会检查是否同步。
+改算法文档（`docs/ai-algorithm.md`）后，记得跑 `npm run build` 同步生成文件，CI 会检查是否同步。
 
 目录结构与模块说明见 [docs/architecture.md](docs/architecture.md)，参与方式见 [CONTRIBUTING.md](CONTRIBUTING.md)，版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -72,7 +72,6 @@ assets/
   css/app.css           样式
   js/app.js             应用主逻辑（页面 / 对局 / 设置 / 账号）
   js/engine.js          自研引擎（唯一真值来源）
-  js/engine-src.js      生成文件：引擎源码字符串（Worker 用）
   js/engine-client.js   Worker 客户端（失败时回退主线程）
   js/store.js           设置 / 账号 / 对局库（本地优先）
   js/cloud.js           云端账号与数据同步（连不上后端时回退本地）

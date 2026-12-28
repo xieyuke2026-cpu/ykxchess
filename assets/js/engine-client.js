@@ -1,7 +1,6 @@
 /* ==========================================================================
    EngineClient：把自研引擎放到 Web Worker 中执行（真实计算，不阻塞界面）
-   引擎源码来自 assets/js/engine-src.js 暴露的 window.__ENGINE_SRC__，
-   通过 Blob 生成 Worker —— 因此在 file:// 双击打开的场景下同样可用。
+   通过 engine-worker.js 加载引擎；file:// 等场景自动回退主线程。
    ========================================================================== */
 (function () {
   "use strict";
@@ -17,42 +16,14 @@
     if (typeof Worker === "undefined") { return false; }
     if (window.location.protocol !== "file:") {
       try {
-        worker = new Worker("assets/js/engine-worker.js?v=1.28.1");
+        worker = new Worker("assets/js/engine-worker.js?v=1.28.2");
         worker.onmessage = onMessage;
         worker.onerror = onError;
         mode = "worker";
         return true;
       } catch (e) { worker = null; }
     }
-    var src = window.__ENGINE_SRC__;
-    if (!src) { return false; }
-    try {
-      var body =
-        "self.window = self;\n" + src + "\n" +
-        ";self.onmessage = function (e) {\n" +
-        "  var d = e.data || {};\n" +
-        "  var api = self.ChessEngine;\n" +
-        "  var out = { id: d.id };\n" +
-        "  try {\n" +
-        "    var fn = api[d.method];\n" +
-        "    if (typeof fn !== 'function') { throw new Error('未知引擎方法: ' + d.method); }\n" +
-        "    out.result = fn.apply(api, d.params || []);\n" +
-        "  } catch (err) {\n" +
-        "    out.error = String((err && err.message) || err);\n" +
-        "  }\n" +
-        "  self.postMessage(out);\n" +
-        "};";
-      var url = URL.createObjectURL(new Blob([body], { type: "application/javascript" }));
-      worker = new Worker(url);
-      worker.onmessage = onMessage;
-      worker.onerror = onError;
-      mode = "worker";
-      return true;
-    } catch (e) {
-      worker = null;
-      mode = "main";
-      return false;
-    }
+    return false;
   }
 
   function onMessage(e) {
@@ -131,41 +102,13 @@
 
   var EngineClient = {
     get mode() { return mode; },
-    init: function () { return boot(); },
     call: call,
-    isReady: function () { return !!(mode === "worker" || (window.ChessEngine && window.ChessEngine.initialState)); },
 
-    initialState: function () { return call("initialState"); },
-    legalMoves: function (st) { return call("legalMoves", [st]); },
-    applyMove: function (st, mv) { return call("applyMove", [st, mv]); },
-    sanForMove: function (board, mv, checkSuffix) { return call("sanForMove", [board, mv, checkSuffix !== false]); },
-    normalizeSAN: function (san) { return call("normalizeSAN", [san]); },
-    moveByCoord: function (b, side, rights, ep, coord) { return call("moveByCoord", [b, side, rights, ep, coord]); },
     perftFromInitial: function (depth) { return call("perftFromInitial", [depth], 120000); },
-    perft: function (b, side, rights, ep, depth) { return call("perft", [b, side, rights, ep, depth], 120000); },
     search: function (req) { return call("search", [req], 120000); },
     opponentMove: function (req) { return call("opponentMove", [req], 120000); },
-    report: function (st) { return call("report", [st]); },
     hint: function (st, opts) { return call("hint", [st, opts || {}], 60000); },
-    analyzeSingleMove: function (preBoard, postBoard, side, move, piece, cfg) {
-      return call("analyzeSingleMove", [preBoard, postBoard, side, move, piece, cfg || {}], 120000);
-    },
     analyzeGame: function (states, opts) { return call("analyzeGame", [states, opts || {}], 600000); },
-    stateFromFEN: function (fen) { return call("stateFromFEN", [fen]); },
-    fenFromState: function (st) { return call("fenFromState", [st]); },
-    positionKey: function (st) { return call("positionKey", [st]); },
-    buildPGN: function (records, meta) { return call("buildPGN", [records, meta || {}]); },
-    parsePGN: function (text) { return call("parsePGN", [text]); },
-    classifyMove: function (drop, side, isBest, brilliant, missed) { return call("classifyMove", [drop, side, isBest, brilliant, missed]); },
-    formatEvalScore: function (cp) { return call("formatEvalScore", [cp]); },
-    detectOpening: function (records) { return call("detectOpening", [records]); },
-    difficultyConfigs: function () { return call("difficultyConfigs", []); },
-    endgamePresets: function () { return Promise.resolve(window.ChessEngine ? window.ChessEngine.endgamePresets : []); },
-    boardToText: function (st) { return call("boardToText", [st]); },
-    STATIC: {
-      get initial() { return window.ChessEngine ? window.ChessEngine.INITIAL : null; },
-      get engine() { return window.ChessEngine; }
-    },
 
     /** 引擎自检：perft 基线 d1-4 必须完全一致 */
     selfTest: function () {
