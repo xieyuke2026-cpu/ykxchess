@@ -1187,3 +1187,92 @@ html[data-theme="light"] .home-card { background: rgba(255,252,246,.9); }
 .home-act-knight { font-size: 96px; line-height: 1; color: rgba(232,197,138,.75); }
 @media (min-width: 900px) { .topbar .brand { display: none; } }
 @media (max-width: 640px) { .home-banner-knight { right: 8px; font-size: 76px; } }
+
+/* ================= v1.28 桌面版布局（预览 A 双列卡片墙） ================= */
+.page-inner { max-width: 1200px; }
+.page-inner.narrow { max-width: 720px; }
+.page-head { justify-content: space-between; }
+
+/* 活动横幅：深蓝渐变 + 马头装饰，深浅主题一致 */
+.act-banner { position: relative; display: flex; align-items: center; overflow: hidden;
+  border-radius: 16px; border: 1px solid var(--line); box-shadow: var(--shadow-2); color: #fff;
+  background:
+    radial-gradient(700px 260px at 90% 0%, rgba(232,197,138,.28), transparent 60%),
+    repeating-conic-gradient(rgba(255,255,255,.05) 0% 25%, transparent 0% 50%) 0 0 / 56px 56px,
+    linear-gradient(120deg, #16283f, #1d3a5c 60%, #274b63);
+  min-height: 132px; padding: 26px 28px; }
+.act-banner-txt { display: flex; flex-direction: column; gap: 6px; position: relative; z-index: 1; max-width: 75%; }
+.act-banner-txt strong { font-size: clamp(24px, 3.4vw, 34px); font-weight: 800; }
+.act-banner-txt span { font-size: 14px; color: rgba(255,255,255,.88); line-height: 1.6; }
+.act-banner-knight { position: absolute; right: 34px; top: 50%; transform: translateY(-50%);
+  font-size: 118px; line-height: 1; color: rgba(232,197,138,.85); pointer-events: none; }
+
+/* 公告卡片 */
+.announce-card { padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--elev); margin-bottom: 12px; }
+.announce-card:last-child { margin-bottom: 0; }
+
+/* 账号下半区卡片 */
+.acct-grid { display: grid; grid-template-columns: 1fr; gap: 14px; margin-top: 16px; }
+.acct-card { border: 1px solid var(--line); border-radius: 12px; background: var(--elev); padding: 14px 16px; }
+.acct-card:empty { display: none; }
+
+/* 头衔网格 */
+.title-grid { display: grid; grid-template-columns: 1fr; gap: 4px 18px; }
+
+/* 好友双列容器（窄屏单列） */
+.friends-cols { display: grid; grid-template-columns: 1fr; gap: 18px; }
+.friends-col { min-width: 0; }
+
+/* 空面板不占位（联机页未登录等） */
+.online-grid > .panel:empty { display: none; }
+
+@media (min-width: 900px) {
+  .page-inner { padding: 26px 30px 34px; }
+
+  /* 活动：四卡 2x2 + 头衔整行 */
+  #activityPanel { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  #activityPanel > .panel { margin: 0; padding: 20px 22px; }
+  #activityPanel > .act-titles, #activityPanel > .act-login, #activityPanel > p { grid-column: 1 / -1; }
+  .title-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+
+  /* 公告：2 列卡片，反馈整行 */
+  #announcePanel { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start;
+    background: transparent; border: 0; box-shadow: none; padding: 0; overflow: visible; }
+  #announcePanel::before, #announcePanel::after { display: none; }
+  #announcePanel > p { grid-column: 1 / -1; }
+  .announce-card { margin: 0; background: var(--panel); box-shadow: var(--shadow-1); padding: 18px 20px; }
+
+  /* 好友：收件箱 | 搜索+列表 */
+  [data-page="friends"] .friends-cols { grid-template-columns: 1fr 1.2fr; gap: 28px; }
+
+  /* 账号：信息卡 2 列 */
+  .acct-grid { grid-template-columns: 1fr 1fr; }
+  #accountBody > .panel { padding: 22px 24px; }
+
+  /* 设置：分组卡 2 列 */
+  #settingsBody { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  #settingsBody > .panel { margin: 0; padding: 18px 20px; }
+
+  /* 谜题/残局：列数铺满 */
+  #puzzleList, #endgameList { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+
+  /* 联机大厅：面板 2 列，我的房间整行 */
+  .online-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  .online-grid > .panel { margin: 0 !important; padding: 18px 20px; }
+  #myRoomsPanel { grid-column: 1 / -1; }
+
+  /* AI 测试台：面板 2 列，页头整行 */
+  .aitest-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  .aitest-grid > .page-head { grid-column: 1 / -1; margin-bottom: 0; }
+  .aitest-grid > .panel { margin: 0; padding: 18px 20px; }
+  #atLibPanel { grid-column: 1 / -1; }
+
+  /* AI 说明：加宽阅读区 */
+  .doc-panel { padding: 26px 34px; }
+}
+@media (max-width: 640px) {
+  .act-banner { min-height: 104px; padding: 20px; }
+  .act-banner-knight { right: 10px; font-size: 80px; opacity: .55; }
+  .act-banner-txt { max-width: 82%; }
+}

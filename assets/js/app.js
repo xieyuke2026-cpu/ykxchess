@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.27.2";
+  window.__APP_VERSION = "1.28.0";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -1610,7 +1610,7 @@
     if (!d.titles || !d.titles.length) {
       return '<p class="dim">还没有头衔。参加活动，或成为会员/开发者后可在这里装备。</p>';
     }
-    return d.titles.map(function (t) {
+    return '<div class="title-grid">' + d.titles.map(function (t) {
       var equipped = d.equippedTitle && d.equippedTitle.key === t.key;
       return '<div style="display:flex;gap:8px;align-items:center;padding:6px 0;flex-wrap:wrap">' +
         '<span style="flex:1;min-width:140px"><span class="badge ' +
@@ -1620,7 +1620,7 @@
           ? '<span class="dim">装备中</span><button class="btn ghost" data-title-equip="">拆卸</button>'
           : '<button class="btn" data-title-equip="' + esc(t.key) + '">装备</button>') +
         "</div>";
-    }).join("");
+    }).join("") + "</div>";
   }
   var titleRerender = null;
   document.addEventListener("click", function (e) {
@@ -1653,15 +1653,15 @@
     var panel = el("activityPanel");
     if (!panel) return;
     if (!window.Cloud || !Cloud.loggedIn) {
-      panel.innerHTML = '<div class="panel"><div class="setup-title">早鸟访问</div>' +
-        '<p class="dim" style="line-height:1.8">活动期间注册账号，完成 3 场 AI 对局 + 5 道不同谜题，领 7 天会员和头衔「早起的棋手有兵吃！」；再完成 1 场联机对局，再领 3 天会员。老用户自动完成，可直接领取。</p>' +
-        '<div class="setup-title" style="margin-top:14px">社区意见收集</div>' +
-        '<p class="dim" style="line-height:1.8">提交至少 2 条建议，其中至少 1 条被认定为有效（被采纳或指出真实问题），领 7 天会员和头衔「社区贡献达人」。</p>' +
-        '<div class="setup-title" style="margin-top:14px">邀请好友</div>' +
-        '<p class="dim" style="line-height:1.8">朋友注册时填写你的 UID，邀请满 1 人领 7 天会员和头衔「棋友召集人」。</p>' +
-        '<div class="setup-title" style="margin-top:14px">每日打卡</div>' +
-        '<p class="dim" style="line-height:1.8">连续打卡 7 天，领 7 天会员和头衔「天天见」。</p>' +
-        '<button class="btn primary" data-route="account">登录后参加</button></div>';
+      panel.innerHTML = '<div class="panel"><div class="setup-title">🐦 早鸟访问</div>' +
+        '<p class="dim" style="line-height:1.8">活动期间注册账号，完成 3 场 AI 对局 + 5 道不同谜题，领 7 天会员和头衔「早起的棋手有兵吃！」；再完成 1 场联机对局，再领 3 天会员。老用户自动完成，可直接领取。</p></div>' +
+        '<div class="panel"><div class="setup-title">💡 社区意见收集</div>' +
+        '<p class="dim" style="line-height:1.8">提交至少 2 条建议，其中至少 1 条被认定为有效（被采纳或指出真实问题），领 7 天会员和头衔「社区贡献达人」。</p></div>' +
+        '<div class="panel"><div class="setup-title">🤝 邀请好友</div>' +
+        '<p class="dim" style="line-height:1.8">朋友注册时填写你的 UID，邀请满 1 人领 7 天会员和头衔「棋友召集人」。</p></div>' +
+        '<div class="panel"><div class="setup-title">🔥 每日打卡</div>' +
+        '<p class="dim" style="line-height:1.8">连续打卡 7 天，领 7 天会员和头衔「天天见」。</p></div>' +
+        '<div class="panel act-login"><button class="btn primary" data-route="account">登录后参加</button></div>';
       hydrate();
       return;
     }
@@ -1672,7 +1672,7 @@
       var suggStatus = { pending: "待审核", valid: "有效 ✓", invalid: "未通过" };
       var suggColor = { pending: "#e8e2d9", valid: "#1a9e54", invalid: "#d93025" };
       panel.innerHTML =
-        '<div class="panel"><div class="setup-title">早鸟访问</div>' +
+        '<div class="panel"><div class="setup-title">🐦 早鸟访问</div>' +
         '<p class="dim">' + fmt(d.config.early.start) + " – " + fmt(d.config.early.end) +
         (d.oldUser ? " · 你是老用户，已自动完成，可直接领取" : " · 期间注册，完成任务领 7 天会员 + 头衔「早起的棋手有兵吃！」") + "</p>" +
         progressBar("AI 对局（每局至少 10 步）", d.progress.aiGames, 3) +
@@ -1682,7 +1682,7 @@
         '<p class="dim">再完成 1 场联机对局，再领 3 天会员。</p>' +
         progressBar("联机对局", d.progress.onlineGames, 1) +
         '<p style="margin-top:10px">' + claimBtn("earlyOnline", d.claimed.earlyOnline, d.canClaim.earlyOnline) + "</p></div></div>" +
-        '<div class="panel" style="margin-top:14px"><div class="setup-title">社区意见收集</div>' +
+        '<div class="panel"><div class="setup-title">💡 社区意见收集</div>' +
         '<p class="dim">' + fmt(d.config.community.start) + " – " + fmt(d.config.community.end) +
         " · 提交至少 2 条建议，至少 1 条有效（被采纳或指出真实问题），领 7 天会员 + 头衔「社区贡献达人」。</p>" +
         progressBar("已提交建议", d.suggestionCounts.total, 2) +
@@ -1698,20 +1698,20 @@
             }).join("") + "</div>"
           : "") +
         "</div>" +
-        '<div class="panel" style="margin-top:14px"><div class="setup-title">邀请好友</div>' +
+        '<div class="panel"><div class="setup-title">🤝 邀请好友</div>' +
         '<p class="dim">' + fmt(d.config.invite.start) + " – " + fmt(d.config.invite.end) +
         " · 朋友注册时填写你的 UID，邀请满 1 人领 7 天会员 + 头衔「棋友召集人」。</p>" +
         '<p>我的邀请码（UID）：<strong>' + esc((window.Cloud && Cloud.state && Cloud.state.uid) || "—") + "</strong></p>" +
         progressBar("已邀请人数", d.inviteCount || 0, 1) +
         '<p style="margin-top:10px">' + claimBtn("invite", d.claimed.invite, d.canClaim.invite) + "</p></div>" +
-        '<div class="panel" style="margin-top:14px"><div class="setup-title">每日打卡</div>' +
+        '<div class="panel"><div class="setup-title">🔥 每日打卡</div>' +
         '<p class="dim">' + fmt(d.config.checkin.start) + " – " + fmt(d.config.checkin.end) +
         " · 连续打卡 7 天，领 7 天会员 + 头衔「天天见」。</p>" +
         progressBar("连续打卡天数", d.checkinStreak || 0, 7) +
         '<p style="margin-top:10px"><button class="btn" id="checkinBtn"' + (d.checkedInToday ? " disabled" : "") + ">" +
         (d.checkedInToday ? "今日已打卡" : "今日打卡") + "</button> " +
         claimBtn("checkin", d.claimed.checkin, d.canClaim.checkin) + "</p></div>" +
-        '<div class="panel" style="margin-top:14px"><div class="setup-title">我的头衔</div>' +
+        '<div class="panel act-titles"><div class="setup-title">我的头衔</div>' +
         titleListHtml(d) + "</div>";
       UI.qsa("[data-claim]", panel).forEach(function (b) {
         b.addEventListener("click", function () {
@@ -1754,7 +1754,7 @@
         return;
       }
       panel.innerHTML = d.announcements.map(function (a) {
-        return '<div style="padding:10px 0;border-bottom:1px solid rgba(148,163,184,.2)">' +
+        return '<div class="announce-card">' +
           '<span class="badge">' + (kinds[a.kind] || "公告") + '</span> ' +
           '<strong>' + esc(a.title) + '</strong> ' +
           '<span class="dim">' + new Date(a.createdAt).toLocaleDateString() + '</span>' +
@@ -1789,13 +1789,13 @@
           '<button class="btn ghost" data-friend-remove="' + f.id + '">' +
           (f.status === "accepted" ? "删除" : "取消") + '</button></div>';
       }).join("");
-      panel.innerHTML = '<div class="setup-title">私信</div><div id="dmInbox"><p class="dim">加载中…</p></div>' +
-        '<div class="setup-title" style="margin-top:16px">好友</div>' +
+      panel.innerHTML = '<div class="friends-cols"><div class="friends-col"><div class="setup-title">私信</div><div id="dmInbox"><p class="dim">加载中…</p></div></div>' +
+        '<div class="friends-col"><div class="setup-title">好友</div>' +
         '<div style="display:flex;gap:8px;margin:10px 0">' +
         '<input class="input" id="userSearchInput" placeholder="搜索用户名 / 昵称 / UID" />' +
         '<button class="btn primary" id="userSearchBtn" style="flex:0 0 auto">搜索</button></div>' +
         '<div id="userSearchResults"></div>' +
-        (rows || '<div class="dim" style="padding:6px 0">还没有好友，先搜索添加。</div>');
+        (rows || '<div class="dim" style="padding:6px 0">还没有好友，先搜索添加。</div>') + '</div></div>';
       function doSearch() {
         var q = el("userSearchInput").value.trim();
         if (!q) { return; }
@@ -2910,13 +2910,13 @@
           : "") +
         '<button class="btn" id="acctLogout">' + icon("log-out") + "<span>退出登录</span></button></div>" +
         (window.Cloud && Cloud.loggedIn
-          ? '<div id="memberBox" style="margin-top:14px"><p class="dim">会员状态加载中…</p></div>' +
-            '<div id="titleBox" style="margin-top:14px"></div>' +
-            '<div id="nnueBox" style="margin-top:14px"></div>' +
-            '<div style="margin-top:14px"><div class="field-label">修改密码</div>' +
+          ? '<div class="acct-grid"><div class="acct-card" id="memberBox"><p class="dim">会员状态加载中…</p></div>' +
+            '<div class="acct-card" id="titleBox"></div>' +
+            '<div class="acct-card" id="nnueBox"></div>' +
+            '<div class="acct-card"><div class="field-label">修改密码</div>' +
             '<div class="field"><input class="input" id="oldPass" type="password" placeholder="原密码" autocomplete="current-password" /></div>' +
             '<div class="field"><input class="input" id="newPass" type="password" placeholder="新密码（至少 6 位）" autocomplete="new-password" /></div>' +
-            '<button class="btn" id="changePassBtn">修改密码</button></div>'
+            '<button class="btn" id="changePassBtn">修改密码</button></div></div>'
           : "") +
         "</div>";
       hydrate();

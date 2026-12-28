@@ -12,6 +12,7 @@
   var DICT = {
     "限时活动进行中": "Limited-time events are live",
     "早鸟 · 邀请好友 · 每日打卡，领会员天数和专属头衔": "Early bird, invite friends, daily check-in — earn membership days and exclusive titles",
+    "早鸟 · 社区建议 · 邀请好友 · 每日打卡，领会员天数和专属头衔": "Early bird, community feedback, invite friends, daily check-in — earn membership days and exclusive titles",
     "去看看": "Take a look",
     "欢迎来到 ykx-chess": "Welcome to ykx-chess",
     "登录后同步战绩、联机对弈、参加活动": "Sign in to sync stats, play online and join events",
