@@ -888,7 +888,7 @@ async function handleAdminUserDetail(db, request, id) {
     ).bind(uid).all();
     creditLog = logRows.results || [];
     const flagRows = await db.prepare(
-      "SELECT id, kind, detail, deduct, status, created_at FROM moderation_flags WHERE user_id = ? ORDER BY id DESC LIMIT 30"
+      "SELECT id, kind, detail, deduct, status, created_at, room_code, ai_review FROM moderation_flags WHERE user_id = ? ORDER BY id DESC LIMIT 30"
     ).bind(uid).all();
     flags = flagRows.results || [];
   } catch (e) { /* 信誉表未建时为空 */ }
@@ -2312,6 +2312,9 @@ async function ensureCreditSchema(db) {
     "CREATE TABLE IF NOT EXISTS credit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, delta INTEGER NOT NULL, reason TEXT NOT NULL, created_at INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS idx_credit_log_user ON credit_log (user_id, created_at)",
     "CREATE TABLE IF NOT EXISTS moderation_flags (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, deduct INTEGER NOT NULL DEFAULT 5, status TEXT NOT NULL DEFAULT 'pending', dedupe_key TEXT UNIQUE, created_at INTEGER NOT NULL, resolved_at INTEGER)",
+    "ALTER TABLE moderation_flags ADD COLUMN room_code TEXT",
+    "ALTER TABLE moderation_flags ADD COLUMN ai_review TEXT",
+    "ALTER TABLE moderation_flags ADD COLUMN ai_review_at INTEGER",
   ];
   for (const sql of stmts) {
     try { await db.prepare(sql).run(); } catch (e) { /* 已存在或测试假库，忽略 */ }
@@ -2465,12 +2468,12 @@ async function handleAdminCredit(db, request, id) {
 
 /* ---- 异常检测：只标记待审，不自动扣分 ---- */
 
-async function addFlag(db, userId, kind, detail, deduct, dedupeKey) {
+async function addFlag(db, userId, kind, detail, deduct, dedupeKey, roomCode) {
   try {
     const r = await db.prepare(
-      "INSERT OR IGNORE INTO moderation_flags (user_id, kind, detail, deduct, status, dedupe_key, created_at) " +
-      "VALUES (?, ?, ?, ?, 'pending', ?, ?)"
-    ).bind(Number(userId), kind, String(detail).slice(0, 300), deduct, dedupeKey, Date.now()).run();
+      "INSERT OR IGNORE INTO moderation_flags (user_id, kind, detail, deduct, status, dedupe_key, created_at, room_code) " +
+      "VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)"
+    ).bind(Number(userId), kind, String(detail).slice(0, 300), deduct, dedupeKey, Date.now(), roomCode || null).run();
     return Boolean(r.meta && r.meta.changes);
   } catch (e) { return false; }
 }
@@ -2502,7 +2505,7 @@ async function scanAnomalies(db) {
       if (resignSide && plies >= 4 && plies < 20) {
         if (await addFlag(db, resignSide, "abnormal_game",
           "短局认输：房间 " + r.code + " 仅 " + plies + " 步认输（计分局）", 5,
-          "short_resign:" + r.code)) created++;
+          "short_resign:" + r.code, r.code)) created++;
       }
       if (r.result === "1-0" || r.result === "0-1") {
         const winner = r.result === "1-0" ? r.white_id : r.black_id;
@@ -2520,10 +2523,10 @@ async function scanAnomalies(db) {
       const day = beijingDay(Math.max(...games.map((g) => g.updated_at)));
       if (await addFlag(db, loser, "abnormal_game",
         "同对手单向输赢：24 小时内对 user#" + winner + " 连输 " + games.length + " 局", 5,
-        "oneway:" + loser + ":" + winner + ":" + day)) created++;
+        "oneway:" + loser + ":" + winner + ":" + day, games[0].code)) created++;
       if (await addFlag(db, winner, "abnormal_game",
         "同对手单向输赢：24 小时内对 user#" + loser + " 连赢 " + games.length + " 局", 5,
-        "oneway:" + winner + ":" + loser + ":" + day)) created++;
+        "oneway:" + winner + ":" + loser + ":" + day, games[0].code)) created++;
     }
   } catch (e) { /* 检测失败不阻塞 */ }
 
@@ -2619,11 +2622,18 @@ async function handleAdminFlags(db, request) {
   if (error) return error;
   if (request.method === "GET") {
     const rows = await db.prepare(
-      "SELECT f.id, f.user_id, f.kind, f.detail, f.deduct, f.status, f.created_at, " +
+      "SELECT f.id, f.user_id, f.kind, f.detail, f.deduct, f.status, f.created_at, f.room_code, f.ai_review, f.ai_review_at, " +
       "u.username, u.nickname, COALESCE(u.credit, 100) AS credit " +
       "FROM moderation_flags f JOIN users u ON u.id = f.user_id " +
       "ORDER BY (f.status = 'pending') DESC, f.created_at DESC LIMIT 100"
     ).all().catch(() => ({ results: [] }));
+    for (const f of rows.results || []) {
+      if (!f.room_code) {
+        const m = String(f.detail || "").match(/房间\s*([A-Z0-9]{6})/);
+        f.room_code = m ? m[1] : null;
+      }
+      if (f.ai_review) { try { f.ai_review = JSON.parse(f.ai_review); } catch (e) { f.ai_review = null; } }
+    }
     const low = await db.prepare(
       "SELECT id, uid, username, nickname, role, banned, COALESCE(credit, 100) AS credit " +
       "FROM users ORDER BY credit ASC, id ASC LIMIT 20"
@@ -2652,6 +2662,234 @@ async function handleAdminFlags(db, request) {
     return json({ ok: true });
   }
   return fail(400, "未知操作");
+}
+
+
+
+/* ---- 管理后台：完整对局查看 + DeepSeek AI 评审（仅 developer） ---- */
+
+async function adminPlayerInfo(db, userId, fallbackName) {
+  if (!userId) return fallbackName ? { username: fallbackName, nickname: fallbackName } : null;
+  const u = await db.prepare(
+    "SELECT id, uid, username, nickname, role, elo, online_games, created_at, COALESCE(credit, 100) AS credit " +
+    "FROM users WHERE id = ?"
+  ).bind(Number(userId)).first().catch(() => null);
+  if (!u) return { id: Number(userId), username: fallbackName || ("user#" + userId), nickname: fallbackName || "" };
+  return u;
+}
+
+async function loadAdminGame(db, code) {
+  const room = await loadRoom(db, code);
+  if (!room) return null;
+  const [white, black, chat] = await Promise.all([
+    adminPlayerInfo(db, room.white_id, room.white_name),
+    adminPlayerInfo(db, room.black_id, room.black_name),
+    db.prepare(
+      "SELECT id, user_id, nickname, text, deleted, created_at FROM messages " +
+      "WHERE room_code = ? ORDER BY created_at ASC LIMIT 200"
+    ).bind(code).all().catch(() => ({ results: [] })),
+  ]);
+  return {
+    code: room.code, status: room.status, white, black,
+    moves: parseMoves(room), fen: room.fen, turn: room.turn,
+    result: room.result, reason: room.reason,
+    timeMinutes: room.time_minutes || 0,
+    isPublic: room.is_public !== 0, isMatchmaking: Boolean(room.is_matchmaking),
+    createdAt: room.created_at, updatedAt: room.updated_at,
+    chat: chat.results || [],
+  };
+}
+
+async function handleAdminGame(db, request, code) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const game = await loadAdminGame(db, String(code || "").toUpperCase());
+  if (!game) return fail(404, "房间不存在（可能已被清理）");
+  return json({ ok: true, game });
+}
+
+/* AI 评审配置存 settings 表；Key 只写不读回明文，GET 只给掩码 */
+const AI_CONFIG_KEY = "ai_review_config";
+const AI_DEFAULT_BASE = "https://api.deepseek.com";
+const AI_DEFAULT_MODEL = "deepseek-chat";
+
+async function loadAiConfig(db) {
+  const row = await db.prepare("SELECT value FROM settings WHERE key = ?")
+    .bind(AI_CONFIG_KEY).first().catch(() => null);
+  let cfg = {};
+  if (row && row.value) { try { cfg = JSON.parse(row.value) || {}; } catch (e) { cfg = {}; } }
+  return {
+    apiKey: typeof cfg.apiKey === "string" ? cfg.apiKey : "",
+    baseUrl: (typeof cfg.baseUrl === "string" && cfg.baseUrl) || AI_DEFAULT_BASE,
+    model: (typeof cfg.model === "string" && cfg.model) || AI_DEFAULT_MODEL,
+  };
+}
+
+function aiConfigView(cfg) {
+  return {
+    bound: Boolean(cfg.apiKey),
+    keyMasked: cfg.apiKey ? "****" + cfg.apiKey.slice(-4) : "",
+    baseUrl: cfg.baseUrl,
+    model: cfg.model,
+  };
+}
+
+async function handleAdminAiConfig(db, request) {
+  const { user, error } = await adminUser(db, request);
+  if (error) return error;
+  if (request.method === "GET") {
+    return json({ ok: true, config: aiConfigView(await loadAiConfig(db)) });
+  }
+  const body = (await readJson(request)) || {};
+  const cfg = await loadAiConfig(db);
+  if (body.clear === true) cfg.apiKey = "";
+  else if (typeof body.apiKey === "string" && body.apiKey.trim()) {
+    const key = body.apiKey.trim();
+    if (key.length < 8 || key.length > 300 || /\s/.test(key)) return fail(400, "API Key 格式不对");
+    cfg.apiKey = key;
+  }
+  if (typeof body.baseUrl === "string" && body.baseUrl.trim()) {
+    const base = body.baseUrl.trim().replace(/\/+$/, "");
+    let parsed;
+    try { parsed = new URL(base); } catch (e) { return fail(400, "Base URL 格式不对"); }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return fail(400, "Base URL 只支持 http/https");
+    if (parsed.username || parsed.password) return fail(400, "Base URL 里不要带账号密码");
+    cfg.baseUrl = base;
+  }
+  if (typeof body.model === "string" && body.model.trim()) {
+    cfg.model = body.model.trim().slice(0, 80);
+  }
+  await db.prepare(
+    "INSERT INTO settings (key, value) VALUES (?, ?) " +
+    "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+  ).bind(AI_CONFIG_KEY, JSON.stringify(cfg)).run();
+  await adminLog(db, user.username, "更新 AI 评审配置", "", cfg.apiKey ? "已绑定" : "未绑定");
+  return json({ ok: true, config: aiConfigView(cfg) });
+}
+
+function aiChatEndpoint(baseUrl) {
+  const base = String(baseUrl || AI_DEFAULT_BASE).replace(/\/+$/, "");
+  if (/\/chat\/completions$/.test(base)) return base;
+  return base + "/chat/completions";
+}
+
+async function handleAdminAiReview(db, request) {
+  const { user, error } = await adminUser(db, request);
+  if (error) return error;
+  const body = (await readJson(request)) || {};
+  const cfg = await loadAiConfig(db);
+  if (!cfg.apiKey) {
+    return fail(400, "尚未绑定 DeepSeek API Key：请先在管理后台「信誉与异常」页的 AI 评审设置里填入 Key 并保存");
+  }
+  let flag = null;
+  if (body.flag_id || body.flagId) {
+    flag = await db.prepare("SELECT * FROM moderation_flags WHERE id = ?")
+      .bind(Number(body.flag_id || body.flagId)).first().catch(() => null);
+    if (!flag) return fail(404, "标记不存在");
+  }
+  let roomCode = String(body.room_code || body.roomCode || "").toUpperCase() || null;
+  if (!roomCode && flag) {
+    roomCode = flag.room_code || null;
+    if (!roomCode) {
+      const m = String(flag.detail || "").match(/房间\s*([A-Z0-9]{6})/);
+      roomCode = m ? m[1] : null;
+    }
+  }
+  const targetId = Number(body.user_id || body.userId || (flag && flag.user_id) || 0) || null;
+  const game = roomCode ? await loadAdminGame(db, roomCode) : null;
+  if (roomCode && !game && !flag && !targetId) return fail(404, "房间不存在（可能已被清理）");
+  if (!flag && !game && !targetId) return fail(400, "请指定 flag_id、room_code 或 user_id");
+
+  const evidence = [];
+  if (flag) {
+    evidence.push("【异常标记】类型=" + flag.kind + "，详情=" + flag.detail +
+      "，拟扣分=" + flag.deduct + "，状态=" + flag.status);
+  }
+  if (targetId) {
+    const t = await adminPlayerInfo(db, targetId);
+    if (t) {
+      evidence.push("【被审用户】@" + t.username + "（昵称 " + (t.nickname || "") + "），ELO=" +
+        (t.elo || 1200) + "，联机局数=" + (t.online_games || 0) + "，信誉分=" + (t.credit == null ? 100 : t.credit) +
+        "，注册时间=" + (t.created_at ? new Date(t.created_at).toISOString() : "未知"));
+    }
+    const hist = await db.prepare(
+      "SELECT kind, detail, deduct, status, created_at FROM moderation_flags " +
+      "WHERE user_id = ? ORDER BY id DESC LIMIT 10"
+    ).bind(targetId).all().catch(() => ({ results: [] }));
+    if ((hist.results || []).length) {
+      evidence.push("【历史标记】\n" + hist.results.map((f) =>
+        "- [" + f.status + "] " + f.detail + "（拟扣 " + f.deduct + "）").join("\n"));
+    }
+  }
+  if (game) {
+    const w = game.white || {}, b = game.black || {};
+    evidence.push("【对局】房间 " + game.code + "，白方 @" + (w.username || "?") +
+      "（ELO " + (w.elo || "?") + "，信誉 " + (w.credit == null ? "?" : w.credit) + "） vs 黑方 @" +
+      (b.username || "?") + "（ELO " + (b.elo || "?") + "，信誉 " + (b.credit == null ? "?" : b.credit) + "）");
+    evidence.push("结果=" + (game.result || "未结束") + "，原因=" + (game.reason || "无") +
+      "，总步数（半步）=" + game.moves.length + "，时限=" + (game.timeMinutes ? game.timeMinutes + " 分钟" : "不限时"));
+    evidence.push("走法（UCI）：" + (game.moves.join(" ") || "无"));
+    if (game.chat.length) {
+      evidence.push("【房间聊天】\n" + game.chat.slice(-30).map((m) =>
+        "- " + m.nickname + "：" + m.text + (m.deleted ? "（已删除）" : "")).join("\n"));
+    }
+  }
+
+  const prompt = "你是一个国际象棋网站的风控评审员。下面是一条异常标记的证据，请判断是否存在刷分、喂分、" +
+    "小号互刷或其它违规行为。注意：新手下得差、短局认输、连输都可能是正常情况，证据不足时倾向于不异常。\n\n" +
+    evidence.join("\n") +
+    "\n\n只输出一个 JSON 对象，不要输出其它文字，格式：" +
+    '{"abnormal": true或false, "confidence": 0到100的整数, "reason": "一两句中文理由", ' +
+    '"suggestedDeduct": "0"或"5"或"10"或"major"}。' +
+    "suggestedDeduct 含义：0=不扣分，5=轻微违规扣5分，10=明显违规扣10分，major=重大违规建议永久封禁。";
+
+  let resp;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 30000);
+  try {
+    resp = await fetch(aiChatEndpoint(cfg.baseUrl), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + cfg.apiKey },
+      body: JSON.stringify({
+        model: cfg.model,
+        messages: [{ role: "user", content: prompt }],
+        temperature: 0.2,
+      }),
+      signal: ctrl.signal,
+    });
+  } catch (e) {
+    clearTimeout(timer);
+    return fail(502, "AI 评审调用失败：连不上模型服务，请检查 Base URL 与网络");
+  }
+  clearTimeout(timer);
+  if (!resp.ok) {
+    return fail(502, "AI 评审调用失败（HTTP " + resp.status + "）：请检查 API Key、Base URL 与模型名");
+  }
+  let data;
+  try { data = await resp.json(); } catch (e) { return fail(502, "AI 评审返回了无法解析的响应"); }
+  const content = data && data.choices && data.choices[0] && data.choices[0].message
+    ? String(data.choices[0].message.content || "") : "";
+  const jsonMatch = content.match(/\{[\s\S]*\}/);
+  let parsed = null;
+  if (jsonMatch) { try { parsed = JSON.parse(jsonMatch[0]); } catch (e) { parsed = null; } }
+  if (!parsed) return fail(502, "AI 评审结果解析失败，请重试");
+  const allowed = ["0", "5", "10", "major"];
+  const review = {
+    abnormal: Boolean(parsed.abnormal),
+    confidence: Math.max(0, Math.min(100, Math.round(Number(parsed.confidence) || 0))),
+    reason: String(parsed.reason || "").slice(0, 500),
+    suggestedDeduct: allowed.includes(String(parsed.suggestedDeduct)) ? String(parsed.suggestedDeduct) : "0",
+    model: cfg.model,
+    reviewedAt: Date.now(),
+  };
+  if (flag) {
+    await db.prepare("UPDATE moderation_flags SET ai_review = ?, ai_review_at = ? WHERE id = ?")
+      .bind(JSON.stringify(review), review.reviewedAt, flag.id).run().catch(() => {});
+  }
+  await adminLog(db, user.username, "AI 评审",
+    flag ? "flag#" + flag.id : (roomCode ? "room " + roomCode : "user#" + targetId),
+    (review.abnormal ? "异常" : "未见异常") + " 置信度" + review.confidence + " 建议" + review.suggestedDeduct);
+  return json({ ok: true, review, flagId: flag ? flag.id : null, roomCode });
 }
 
 
@@ -2723,7 +2961,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.29.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.30.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
@@ -2902,6 +3140,10 @@ export async function onRequest(context) {
     if (path === "/api/me/credit" && request.method === "GET") return await handleMyCredit(env.DB, request);
     if (path === "/api/admin/scan" && request.method === "POST") return await handleAdminScan(env.DB, request);
     if (path === "/api/admin/flags") return await handleAdminFlags(env.DB, request);
+    if (path === "/api/admin/ai-config") return await handleAdminAiConfig(env.DB, request);
+    if (path === "/api/admin/ai-review" && request.method === "POST") return await handleAdminAiReview(env.DB, request);
+    const adminGameMatch = path.match(/^\/api\/admin\/rooms\/([A-Za-z0-9]{6})\/game$/);
+    if (adminGameMatch && request.method === "GET") return await handleAdminGame(env.DB, request, adminGameMatch[1]);
     if (path === "/api/member/apply" && request.method === "POST") return await handleMemberApply(env.DB, request);
     if (path === "/api/notifications" && request.method === "GET") return await handleNotifications(env.DB, request);
     if (path === "/api/push/subscribe") return await handlePushSubscribe(env.DB, request, env);

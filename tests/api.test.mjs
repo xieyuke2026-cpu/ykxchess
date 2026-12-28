@@ -96,7 +96,8 @@ function fakeDb() {
           return n == null ? null : { count: n };
         }
         if (sql.includes("FROM settings")) {
-          const v = settings.get(sql.includes("'activities'") ? "activities" : "maintenance");
+          const v = sql.includes("WHERE key = ?") ? settings.get(args[0])
+            : settings.get(sql.includes("'activities'") ? "activities" : "maintenance");
           return v == null ? null : { value: v };
         }
         if (sql.includes("FROM room_creations")) {
@@ -150,6 +151,10 @@ function fakeDb() {
         if (sql.includes("SELECT id, role FROM users WHERE id")) {
           return users.find((x) => x.id === args[0]) || null;
         }
+        if (sql.includes("online_games, created_at") && sql.includes("FROM users WHERE id")) {
+          const u = users.find((x) => x.id === args[0]);
+          return u ? { ...u, credit: u.credit ?? 100 } : null;
+        }
         if (sql.includes("SELECT id FROM users WHERE id")) {
           return users.find((x) => x.id === args[0]) || null;
         }
@@ -169,7 +174,8 @@ function fakeDb() {
           return { meta: { changes: 1 } };
         }
         if (sql.startsWith("INSERT INTO settings")) {
-          settings.set("maintenance", args[0]);
+          if (args.length >= 2) settings.set(args[0], args[1]);
+          else settings.set(sql.includes("'activities'") ? "activities" : "maintenance", args[0]);
           return { meta: {} };
         }
         if (sql.startsWith("INSERT INTO ip_events")) {
@@ -374,12 +380,18 @@ function fakeDb() {
         if (sql.startsWith("INSERT OR IGNORE INTO moderation_flags")) {
           if (flags.some((f) => f.dedupe_key === args[4])) return { meta: { changes: 0 } };
           flags.push({ id: nextFlagId++, user_id: args[0], kind: args[1], detail: args[2],
-            deduct: args[3], status: "pending", dedupe_key: args[4], created_at: args[5] });
+            deduct: args[3], status: "pending", dedupe_key: args[4], created_at: args[5],
+            room_code: args[6] || null, ai_review: null, ai_review_at: null });
           return { meta: { changes: 1 } };
         }
         if (sql.startsWith("UPDATE moderation_flags SET status")) {
           const f = flags.find((x) => x.id === args[1]);
           if (f) { f.status = sql.includes("'confirmed'") ? "confirmed" : "ignored"; f.resolved_at = args[0]; }
+          return { meta: { changes: f ? 1 : 0 } };
+        }
+        if (sql.startsWith("UPDATE moderation_flags SET ai_review")) {
+          const f = flags.find((x) => x.id === args[2]);
+          if (f) { f.ai_review = args[0]; f.ai_review_at = args[1]; }
           return { meta: { changes: f ? 1 : 0 } };
         }
         if (sql.startsWith("INSERT INTO reports")) {
@@ -419,6 +431,9 @@ function fakeDb() {
         if (sql.includes("FROM credit_log")) {
           return { results: creditLog.filter((l) => l.user_id === args[0]).slice().reverse() };
         }
+        if (sql.includes("FROM moderation_flags") && sql.includes("WHERE user_id")) {
+          return { results: flags.filter((f) => f.user_id === args[0]).slice().reverse() };
+        }
         if (sql.includes("FROM moderation_flags f JOIN users")) {
           return { results: flags.map((f) => ({ ...f,
             username: (users.find((u) => u.id === f.user_id) || {}).username,
@@ -457,7 +472,7 @@ function fakeDb() {
     };
     return stmt;
   }
-  return { prepare, _users: users, _rooms: rooms, _creditLog: creditLog, _flags: flags, _reports: reports };
+  return { prepare, _users: users, _rooms: rooms, _creditLog: creditLog, _flags: flags, _reports: reports, _settings: settings, _messages: messages };
 }
 
 function call(db, method, path, body, token) {
@@ -859,4 +874,79 @@ test("credit: scan flags abnormal accounts, confirm deducts, ignore keeps", asyn
   // 非开发者不能扫描
   const user = await call(db, "POST", "/api/auth/register", { username: "normal1", password: "secret123" });
   assert.equal((await call(db, "POST", "/api/admin/scan", {}, user.body.token)).status, 403);
+});
+
+test("admin game view + ai review config/review (mocked DeepSeek)", async () => {
+  const db = fakeDb();
+  const admin = await call(db, "POST", "/api/auth/register", { username: "gboss", password: "secret123" });
+  db._users[0].role = "developer";
+  const white = await call(db, "POST", "/api/auth/register", { username: "gwhite", password: "secret123" });
+  const black = await call(db, "POST", "/api/auth/register", { username: "gblack", password: "secret123" });
+  const created = await call(db, "POST", "/api/rooms", { side: "white", timeMinutes: 0 }, white.body.token);
+  const code = created.body.room.code;
+  await call(db, "POST", "/api/rooms/join", { code }, black.body.token);
+  await call(db, "POST", `/api/rooms/${code}/move`, { move: "e2e4", ply: 0 }, white.body.token);
+  await call(db, "POST", `/api/rooms/${code}/move`, { move: "e7e5", ply: 1 }, black.body.token);
+  await call(db, "POST", `/api/rooms/${code}/move`, { move: "g1f3", ply: 2 }, white.body.token);
+  await call(db, "POST", `/api/rooms/${code}/move`, { move: "b8c6", ply: 3 }, black.body.token);
+  await call(db, "POST", `/api/rooms/${code}/resign`, {}, white.body.token);
+
+  // 完整对局接口：仅开发者
+  assert.equal((await call(db, "GET", `/api/admin/rooms/${code}/game`, undefined, white.body.token)).status, 403);
+  const game = await call(db, "GET", `/api/admin/rooms/${code}/game`, undefined, admin.body.token);
+  assert.equal(game.status, 200);
+  assert.deepEqual(game.body.game.moves, ["e2e4", "e7e5", "g1f3", "b8c6"]);
+  assert.equal(game.body.game.white.username, "gwhite");
+  assert.equal(game.body.game.result, "0-1");
+
+  // 扫描标记带 room_code
+  await call(db, "POST", "/api/admin/scan", {}, admin.body.token);
+  const flags = await call(db, "GET", "/api/admin/flags", undefined, admin.body.token);
+  const flag = flags.body.flags.find((f) => f.kind === "abnormal_game");
+  assert.ok(flag);
+  assert.equal(flag.room_code, code);
+
+  // 未绑定时 AI 评审报错且提示去绑定
+  const unbound = await call(db, "POST", "/api/admin/ai-review", { flag_id: flag.id }, admin.body.token);
+  assert.equal(unbound.status, 400);
+  assert.ok(unbound.body.error.includes("尚未绑定"));
+
+  // 绑定配置：GET 只回掩码，绝不回明文
+  const cfg0 = await call(db, "GET", "/api/admin/ai-config", undefined, admin.body.token);
+  assert.equal(cfg0.body.config.bound, false);
+  assert.equal(cfg0.body.config.baseUrl, "https://api.deepseek.com");
+  const saved = await call(db, "POST", "/api/admin/ai-config",
+    { apiKey: "sk-testkey12345678", baseUrl: "https://api.deepseek.com/", model: "deepseek-chat" }, admin.body.token);
+  assert.equal(saved.body.config.bound, true);
+  assert.equal(saved.body.config.keyMasked, "****5678");
+  assert.ok(!JSON.stringify(saved.body).includes("sk-testkey"));
+  const cfg1 = await call(db, "GET", "/api/admin/ai-config", undefined, admin.body.token);
+  assert.ok(!JSON.stringify(cfg1.body).includes("sk-testkey"));
+  assert.equal((await call(db, "GET", "/api/admin/ai-config", undefined, white.body.token)).status, 403);
+
+  // mock DeepSeek 返回结构化评审，结果存到标记上
+  const realFetch = globalThis.fetch;
+  let seenAuth = "";
+  globalThis.fetch = async (url, opts) => {
+    seenAuth = opts.headers.Authorization;
+    assert.ok(String(url).endsWith("/chat/completions"));
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '{"abnormal":true,"confidence":72,"reason":"短局认输疑似喂分","suggestedDeduct":"5"}' } }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const review = await call(db, "POST", "/api/admin/ai-review", { flag_id: flag.id }, admin.body.token);
+    assert.equal(review.status, 200);
+    assert.equal(review.body.review.abnormal, true);
+    assert.equal(review.body.review.confidence, 72);
+    assert.equal(review.body.review.suggestedDeduct, "5");
+    assert.equal(seenAuth, "Bearer sk-testkey12345678");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  const flags2 = await call(db, "GET", "/api/admin/flags", undefined, admin.body.token);
+  const flag2 = flags2.body.flags.find((f) => f.id === flag.id);
+  assert.equal(flag2.ai_review.suggestedDeduct, "5");
+  // AI 只建议，不自动扣分
+  assert.equal(db._users[1].credit, 100);
 });
