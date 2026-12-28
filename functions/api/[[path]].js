@@ -1906,6 +1906,7 @@ async function activityState(db, user) {
   const oldUser = user.created_at < cfg.early.start;
   const registeredInWindow = user.created_at >= cfg.early.start && user.created_at <= cfg.early.end;
   return {
+    uid: user.uid || "",
     config: cfg,
     progress: {
       aiGames: progress.ai_games || 0, puzzles: progress.puzzles || 0,
@@ -2183,7 +2184,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.28.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.28.1", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");

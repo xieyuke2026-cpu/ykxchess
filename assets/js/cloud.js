@@ -88,6 +88,7 @@
     lsSet(META_KEY, JSON.stringify({
       username: state.username,
       userId: state.userId,
+      uid: state.uid,
       version: state.version,
       lastSyncAt: state.lastSyncAt
     }));
@@ -99,6 +100,7 @@
       if (meta && token()) {
         state.username = meta.username || null;
         state.userId = meta.userId || null;
+        state.uid = meta.uid || null;
         state.version = meta.version || 0;
         state.lastSyncAt = meta.lastSyncAt || null;
       }

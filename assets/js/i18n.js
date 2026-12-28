@@ -83,7 +83,7 @@
     "早鸟活动与社区意见收集，领会员天数和专属头衔。": "Early-bird and community events: earn membership days and exclusive titles.",
     "限时活动：领会员天数和专属头衔。": "Limited-time events: earn membership days and exclusive titles.",
     "早鸟访问": "Early Bird", "社区意见收集": "Community Feedback",
-    "我的头衔": "My Titles", "领取奖励": "Claim reward", "已领取": "Claimed",
+    "我的头衔": "My Titles", "领取奖励": "Claim reward", "已领取": "Claimed", "未达标": "Not yet eligible",
     "提交建议": "Submit suggestion", "装备": "Equip", "拆卸": "Unequip", "装备中": "Equipped",
     "登录后参加": "Sign in to join", "待审核": "Pending review", "未通过": "Not accepted",
     "已提交建议": "Suggestions submitted", "有效建议": "Valid suggestions",

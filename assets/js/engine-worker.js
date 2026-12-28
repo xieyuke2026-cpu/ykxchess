@@ -1,5 +1,5 @@
 self.window = self;
-importScripts("engine.js?v=1.28.0");
+importScripts("engine.js?v=1.28.1");
 self.onmessage = function (e) {
   var d = e.data || {};
   var api = self.ChessEngine;

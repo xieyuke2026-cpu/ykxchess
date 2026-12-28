@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.28.0";
+  window.__APP_VERSION = "1.28.1";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -1604,7 +1604,8 @@
   }
   function claimBtn(which, claimed, can) {
     if (claimed) return '<button class="btn ghost" disabled>已领取</button>';
-    return '<button class="btn primary" data-claim="' + which + '"' + (can ? "" : " disabled") + ">领取奖励</button>";
+    if (!can) return '<button class="btn ghost" disabled>未达标</button>';
+    return '<button class="btn primary" data-claim="' + which + '">领取奖励</button>';
   }
   function titleListHtml(d) {
     if (!d.titles || !d.titles.length) {
@@ -1701,7 +1702,7 @@
         '<div class="panel"><div class="setup-title">🤝 邀请好友</div>' +
         '<p class="dim">' + fmt(d.config.invite.start) + " – " + fmt(d.config.invite.end) +
         " · 朋友注册时填写你的 UID，邀请满 1 人领 7 天会员 + 头衔「棋友召集人」。</p>" +
-        '<p>我的邀请码（UID）：<strong>' + esc((window.Cloud && Cloud.state && Cloud.state.uid) || "—") + "</strong></p>" +
+        '<p>我的邀请码（UID）：<strong>' + esc(d.uid || (window.Cloud && Cloud.state && Cloud.state.uid) || "—") + "</strong></p>" +
         progressBar("已邀请人数", d.inviteCount || 0, 1) +
         '<p style="margin-top:10px">' + claimBtn("invite", d.claimed.invite, d.canClaim.invite) + "</p></div>" +
         '<div class="panel"><div class="setup-title">🔥 每日打卡</div>' +
