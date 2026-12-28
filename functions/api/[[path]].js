@@ -235,6 +235,7 @@ async function handleRegister(db, request) {
   const exists = await db.prepare("SELECT id FROM users WHERE username_lower = ?").bind(lower).first();
   if (exists) return fail(409, "该用户名已被注册");
 
+  const newUid = String(100000 + Math.floor(Math.random() * 900000));
   const salt = randomHex(16);
   const hash = await hashPassword(body.password, salt, PBKDF2_ITERATIONS);
   const now = Date.now();
@@ -245,8 +246,7 @@ async function handleRegister(db, request) {
         "INSERT INTO users (username, username_lower, nickname, salt, pass_hash, iterations, created_at, uid) " +
           "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
       )
-      .bind(username, lower, nickname, salt, hash, PBKDF2_ITERATIONS, now,
-        String(100000 + Math.floor(Math.random() * 900000)))
+      .bind(username, lower, nickname, salt, hash, PBKDF2_ITERATIONS, now, newUid)
       .run();
   } catch {
     return fail(409, "该用户名已被注册");
@@ -261,11 +261,12 @@ async function handleRegister(db, request) {
       }
     } catch (e) { /* 邀请人无效则忽略 */ }
   }
+  const inviteUntil = await grantInviteeReward(db, userId);
   const token = await createSession(db, userId);
   return json({
     ok: true,
     token,
-    user: { username, nickname, role: "user", member: false, elo: 1200, createdAt: now },
+    user: { id: userId, uid: newUid, username, nickname, role: "user", member: Boolean(inviteUntil), memberUntil: inviteUntil, elo: 1200, createdAt: now },
     data: null,
     version: 0,
     updatedAt: null,
@@ -1823,6 +1824,7 @@ async function ensureActivitySchema(db) {
     "CREATE TABLE IF NOT EXISTS suggestions (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL)",
     "ALTER TABLE users ADD COLUMN equipped_title TEXT",
     "ALTER TABLE users ADD COLUMN invited_by INTEGER",
+    "ALTER TABLE users ADD COLUMN invite_reward_granted INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE activity_progress ADD COLUMN claimed_invite INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE activity_progress ADD COLUMN claimed_checkin INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE activity_progress ADD COLUMN checkin_streak INTEGER NOT NULL DEFAULT 0",
@@ -1878,12 +1880,27 @@ async function grantMemberDays(db, userId, days) {
   return until;
 }
 
+// 受邀注册奖励：被邀请人 7 天会员，只发一次（标记列原子抢占，防重复）
+async function grantInviteeReward(db, userId) {
+  try {
+    const r = await db.prepare(
+      "UPDATE users SET invite_reward_granted = 1 WHERE id = ? AND invited_by IS NOT NULL AND COALESCE(invite_reward_granted, 0) = 0"
+    ).bind(userId).run();
+    if (!r.meta || !r.meta.changes) return null;
+  } catch (e) { return null; }
+  const until = await grantMemberDays(db, userId, 7);
+  await notify(db, userId, "activity", "受邀注册奖励",
+    "7 天会员已到账" + (until ? "，有效期至 " + new Date(until).toISOString().slice(0, 10) : "（永久会员不变）"));
+  return until;
+}
+
 async function grantTitle(db, userId, key) {
   await db.prepare("INSERT OR IGNORE INTO user_titles (user_id, title_key, earned_at) VALUES (?, ?, ?)")
     .bind(userId, key, Date.now()).run();
 }
 
 async function activityState(db, user) {
+  await grantInviteeReward(db, user.id); // 存量被邀请人懒补发
   const cfg = await getActivityConfig(db);
   const progress = await loadProgress(db, user.id);
   const suggRows = await db.prepare(

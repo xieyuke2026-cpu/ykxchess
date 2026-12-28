@@ -1659,7 +1659,7 @@
         '<div class="panel"><div class="setup-title">💡 社区意见收集</div>' +
         '<p class="dim" style="line-height:1.8">提交至少 2 条建议，其中至少 1 条被认定为有效（被采纳或指出真实问题），领 7 天会员和头衔「社区贡献达人」。</p></div>' +
         '<div class="panel"><div class="setup-title">🤝 邀请好友</div>' +
-        '<p class="dim" style="line-height:1.8">朋友注册时填写你的 UID，邀请满 1 人领 7 天会员和头衔「棋友召集人」。</p></div>' +
+        '<p class="dim" style="line-height:1.8">朋友注册时填写你的 UID，邀请满 1 人领 7 天会员和头衔「棋友召集人」；被邀请的朋友注册即得 7 天会员。</p></div>' +
         '<div class="panel"><div class="setup-title">🔥 每日打卡</div>' +
         '<p class="dim" style="line-height:1.8">连续打卡 7 天，领 7 天会员和头衔「天天见」。</p></div>' +
         '<div class="panel act-login"><button class="btn primary" data-route="account">登录后参加</button></div>';
@@ -1701,7 +1701,7 @@
         "</div>" +
         '<div class="panel"><div class="setup-title">🤝 邀请好友</div>' +
         '<p class="dim">' + fmt(d.config.invite.start) + " – " + fmt(d.config.invite.end) +
-        " · 朋友注册时填写你的 UID，邀请满 1 人领 7 天会员 + 头衔「棋友召集人」。</p>" +
+        " · 朋友注册时填写你的 UID，邀请满 1 人领 7 天会员 + 头衔「棋友召集人」；被邀请的朋友注册即得 7 天会员。</p>" +
         '<p>我的邀请码（UID）：<strong>' + esc(d.uid || (window.Cloud && Cloud.state && Cloud.state.uid) || "—") + "</strong></p>" +
         progressBar("已邀请人数", d.inviteCount || 0, 1) +
         '<p style="margin-top:10px">' + claimBtn("invite", d.claimed.invite, d.canClaim.invite) + "</p></div>" +
