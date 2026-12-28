@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.28.2";
+  window.__APP_VERSION = "1.29.0";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -2914,6 +2914,7 @@
           ? '<div class="acct-grid"><div class="acct-card" id="memberBox"><p class="dim">会员状态加载中…</p></div>' +
             '<div class="acct-card" id="titleBox"></div>' +
             '<div class="acct-card" id="nnueBox"></div>' +
+            '<div class="acct-card" id="creditBox"><p class="dim">信誉分加载中…</p></div>' +
             '<div class="acct-card"><div class="field-label">修改密码</div>' +
             '<div class="field"><input class="input" id="oldPass" type="password" placeholder="原密码" autocomplete="current-password" /></div>' +
             '<div class="field"><input class="input" id="newPass" type="password" placeholder="新密码（至少 6 位）" autocomplete="new-password" /></div>' +
@@ -2954,6 +2955,24 @@
               esc(nnueQuotaText(q)) + "</p>";
           }
         });
+        onlineApi("/api/me/credit", "GET").then(function (data) {
+          var box = el("creditBox");
+          if (!box || !data.ok) { return; }
+          var logHtml = (data.log || []).slice(0, 5).map(function (l) {
+            return '<p class="dim" style="margin:2px 0">' +
+              (l.delta > 0 ? "+" : "") + l.delta + " · " + esc(l.reason) + " · " +
+              esc(new Date(l.createdAt).toLocaleDateString()) + "</p>";
+          }).join("");
+          box.innerHTML = '<div class="field-label">信誉分</div>' +
+            '<p><strong style="font-size:22px">' + data.credit + '</strong> <span class="dim">/ 100</span></p>' +
+            '<p class="dim">违规留言、被举报属实、异常对局或异常账号会扣信誉分；' +
+            '低于 80 警告，低于 60 / 40 / 20 分别封禁 1 / 7 / 30 天，清零永久封禁，重大违规直接永久封禁。' +
+            '无违规每天恢复 1 分。</p>' + logHtml +
+            '<p class="dim" style="margin-top:6px">申诉联系：' +
+            '<a href="https://www.reddit.com/user/MotionLab-Physics" target="_blank" rel="noopener">Reddit u/MotionLab-Physics</a> · ' +
+            '<a href="https://github.com/xieyuke2026-cpu/ykxchess" target="_blank" rel="noopener">GitHub 仓库</a> · ' +
+            '<a href="mailto:ykxstudio@muse.ai">ykxstudio@muse.ai</a></p>';
+        }).catch(function () { /* ignore */ });
         onlineApi("/api/leaderboard", "GET").then(function (data) {
           var box = el("memberBox");
           if (!box || !data.ok || !data.me) { return; }
@@ -3222,7 +3241,8 @@
           if (S.route === "online") { renderOnline(); }
           if (S.route === "home") { renderHome(); }
           UI.confirm("登录已失效",
-            "你的账号已被强制下线或封禁，本地登录状态已清除。重新登录即可恢复（封禁账号登录时会显示原因）。",
+            "你的账号已被强制下线或封禁，本地登录状态已清除。重新登录即可恢复（封禁账号登录时会显示原因）。" +
+            "申诉联系：Reddit u/MotionLab-Physics、GitHub 仓库 xieyuke2026-cpu/ykxchess、邮箱 ykxstudio@muse.ai。",
             "去登录", function () { go("account"); });
         }
         /* 自动同步拉到了其他设备的更新：刷新当前页（不动进行中的对局） */

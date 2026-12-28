@@ -16,6 +16,12 @@ function fakeDb() {
   const roomCreations = new Map();
   const settings = new Map();
   const nnueUsage = new Map();
+  const creditLog = [];
+  const flags = [];
+  const reports = [];
+  const dms = [];
+  let nextFlagId = 1;
+  let nextReportId = 1;
   let nextNotifId = 1;
   let nextMsgId = 1;
   let nextId = 1;
@@ -117,6 +123,36 @@ function fakeDb() {
             data_rows: data.size,
           };
         }
+        if (sql.includes("COALESCE(credit, 100) AS credit") && sql.includes("FROM users WHERE id")) {
+          const u = users.find((x) => x.id === args[0]);
+          return u ? { ...u, credit: u.credit ?? 100, credit_penalty_level: u.credit_penalty_level ?? 0 } : null;
+        }
+        if (sql.includes("SUM(-delta)") && sql.includes("credit_log")) {
+          const used = creditLog.filter((l) => l.user_id === args[0] && l.reason.startsWith("违规留言") && l.created_at >= args[1])
+            .reduce((sum, l) => sum - l.delta, 0);
+          return { used };
+        }
+        if (sql.includes("COUNT(*) AS n FROM moderation_flags")) {
+          return { n: flags.filter((f) => f.status === "pending").length };
+        }
+        if (sql.includes("FROM moderation_flags WHERE id")) {
+          return flags.find((f) => f.id === args[0]) || null;
+        }
+        if (sql.includes("FROM reports WHERE id")) {
+          return reports.find((r) => r.id === args[0]) || null;
+        }
+        if (sql.includes("COUNT(*) AS n FROM reports WHERE reporter_id")) {
+          return { n: reports.filter((r) => r.reporter_id === args[0] && r.created_at > args[1]).length };
+        }
+        if (sql.includes("COUNT(*) AS n FROM dms WHERE from_id")) {
+          return { n: dms.filter((d) => d.from_id === args[0] && d.created_at >= args[1]).length };
+        }
+        if (sql.includes("SELECT id, role FROM users WHERE id")) {
+          return users.find((x) => x.id === args[0]) || null;
+        }
+        if (sql.includes("SELECT id FROM users WHERE id")) {
+          return users.find((x) => x.id === args[0]) || null;
+        }
         throw new Error("unexpected first(): " + sql);
       },
       async run() {
@@ -167,7 +203,7 @@ function fakeDb() {
             throw new Error("UNIQUE constraint failed");
           }
           const id = nextId++;
-          users.push({ id, username, username_lower, nickname, salt, pass_hash, iterations, created_at, uid, elo: 1200, online_games: 0, online_wins: 0, online_draws: 0, online_losses: 0, member: 0 });
+          users.push({ id, username, username_lower, nickname, salt, pass_hash, iterations, created_at, uid, elo: 1200, online_games: 0, online_wins: 0, online_draws: 0, online_losses: 0, member: 0, credit: 100, credit_penalty_level: 0, credit_recovered_day: null, register_ip: null, invited_by: null, banned: 0 });
           return { meta: { last_row_id: id } };
         }
         if (sql.startsWith("INSERT INTO sessions")) {
@@ -252,17 +288,27 @@ function fakeDb() {
           if (u) { u.chat_muted = args[0]; u.chat_muted_until = args[1]; }
           return { meta: {} };
         }
+        if (sql.startsWith("UPDATE users SET chat_muted = 1")) {
+          const u = users.find((x) => x.id === args[1]);
+          if (u) { u.chat_muted = 1; u.chat_muted_until = args[0]; }
+          return { meta: {} };
+        }
         if (sql.startsWith("UPDATE users SET chat_muted")) {
           const u = users.find((x) => x.id === args[1]);
           if (u) { u.chat_muted = 0; u.chat_muted_until = null; }
           return { meta: {} };
         }
+        if (sql.startsWith("UPDATE users SET banned = 1")) {
+          const u = users.find((x) => x.id === args[2]);
+          if (u) { u.banned = 1; u.ban_reason = args[0]; u.ban_until = args[1] ?? null; }
+          return { meta: {} };
+        }
         if (sql.startsWith("UPDATE users SET banned")) {
-          const u = users.find((x) => x.id === args[3] ?? args[2]);
+          const u = users.find((x) => x.id === (args[3] ?? args[2]));
           if (u) { u.banned = args[0]; u.ban_reason = args[1]; u.ban_until = args[2] ?? null; }
           return { meta: {} };
         }
-        if (sql.startsWith("UPDATE users SET permissions")) {
+                if (sql.startsWith("UPDATE users SET permissions")) {
           const u = users.find((x) => x.id === args[2]);
           if (u) { u.permissions = args[0]; u.room_daily_limit = args[1]; }
           return { meta: {} };
@@ -296,6 +342,56 @@ function fakeDb() {
           if (i >= 0) rooms.splice(i, 1);
           return { meta: {} };
         }
+        if (sql.startsWith("UPDATE users SET credit = ?, credit_penalty_level = ?, credit_recovered_day")) {
+          const u = users.find((x) => x.id === args[3]);
+          if (u) { u.credit = args[0]; u.credit_penalty_level = args[1]; u.credit_recovered_day = args[2]; }
+          return { meta: { changes: u ? 1 : 0 } };
+        }
+        if (sql.startsWith("UPDATE users SET credit = ?, credit_penalty_level")) {
+          const u = users.find((x) => x.id === args[2]);
+          if (u) { u.credit = args[0]; u.credit_penalty_level = args[1]; }
+          return { meta: { changes: u ? 1 : 0 } };
+        }
+        if (sql.startsWith("UPDATE users SET credit = 40")) {
+          const u = users.find((x) => x.id === args[0]);
+          if (u) { u.credit = 40; u.credit_penalty_level = 3; }
+          return { meta: { changes: u ? 1 : 0 } };
+        }
+        if (sql.startsWith("UPDATE users SET credit_recovered_day")) {
+          const u = users.find((x) => x.id === args[1]);
+          if (u) u.credit_recovered_day = args[0];
+          return { meta: { changes: u ? 1 : 0 } };
+        }
+        if (sql.startsWith("UPDATE users SET register_ip")) {
+          const u = users.find((x) => x.id === args[1]);
+          if (u) u.register_ip = args[0];
+          return { meta: { changes: u ? 1 : 0 } };
+        }
+        if (sql.startsWith("INSERT INTO credit_log")) {
+          creditLog.push({ user_id: args[0], delta: args[1], reason: args[2], created_at: args[3] });
+          return { meta: { changes: 1 } };
+        }
+        if (sql.startsWith("INSERT OR IGNORE INTO moderation_flags")) {
+          if (flags.some((f) => f.dedupe_key === args[4])) return { meta: { changes: 0 } };
+          flags.push({ id: nextFlagId++, user_id: args[0], kind: args[1], detail: args[2],
+            deduct: args[3], status: "pending", dedupe_key: args[4], created_at: args[5] });
+          return { meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE moderation_flags SET status")) {
+          const f = flags.find((x) => x.id === args[1]);
+          if (f) { f.status = sql.includes("'confirmed'") ? "confirmed" : "ignored"; f.resolved_at = args[0]; }
+          return { meta: { changes: f ? 1 : 0 } };
+        }
+        if (sql.startsWith("INSERT INTO reports")) {
+          reports.push({ id: nextReportId++, reporter_id: args[0], target_id: args[1],
+            reason: args[2], context: args[3], status: "open", created_at: args[4] });
+          return { meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE reports SET status")) {
+          const r = reports.find((x) => x.id === args[1]);
+          if (r) r.status = args[0];
+          return { meta: { changes: r ? 1 : 0 } };
+        }
         throw new Error("unexpected run(): " + sql);
       },
       async all() {
@@ -320,12 +416,48 @@ function fakeDb() {
         if (sql.includes("FROM users u LEFT JOIN")) {
           return { results: users.map((u) => ({ ...u, data_version: null, data_bytes: null, sessions: 0 })) };
         }
+        if (sql.includes("FROM credit_log")) {
+          return { results: creditLog.filter((l) => l.user_id === args[0]).slice().reverse() };
+        }
+        if (sql.includes("FROM moderation_flags f JOIN users")) {
+          return { results: flags.map((f) => ({ ...f,
+            username: (users.find((u) => u.id === f.user_id) || {}).username,
+            nickname: (users.find((u) => u.id === f.user_id) || {}).nickname,
+            credit: (users.find((u) => u.id === f.user_id) || {}).credit })) };
+        }
+        if (sql.includes("ORDER BY credit ASC")) {
+          return { results: [...users].sort((a, b) => (a.credit ?? 100) - (b.credit ?? 100)) };
+        }
+        if (sql.includes("COALESCE(credit, 100) < 100")) {
+          return { results: users.filter((u) => (u.credit ?? 100) < 100 && (u.credit ?? 100) > 0) };
+        }
+        if (sql.includes("FROM rooms") && sql.includes("status = 'finished'")) {
+          return { results: rooms.filter((r) => r.status === "finished" && r.white_id && r.black_id && r.updated_at >= args[0]) };
+        }
+        if (sql.includes("GROUP BY register_ip")) {
+          const groups = new Map();
+          users.filter((u) => u.register_ip).forEach((u) => groups.set(u.register_ip, (groups.get(u.register_ip) || 0) + 1));
+          return { results: [...groups].filter(([, n]) => n >= 3).map(([register_ip, n]) => ({ register_ip, n })) };
+        }
+        if (sql.includes("FROM users WHERE register_ip")) {
+          return { results: users.filter((u) => u.register_ip === args[0]) };
+        }
+        if (sql.includes("JOIN users v ON v.id = u.invited_by")) {
+          return { results: users.filter((u) => u.invited_by).map((u) => {
+            const v = users.find((x) => x.id === u.invited_by) || {};
+            return { id: u.id, invited_by: u.invited_by, ip: u.register_ip,
+              inviter_ip: v.register_ip, inviter_invited_by: v.invited_by };
+          }) };
+        }
+        if (sql.includes("SELECT id FROM users WHERE created_at >=")) {
+          return { results: users.filter((u) => u.created_at >= args[0]) };
+        }
         throw new Error("unexpected all(): " + sql);
       },
     };
     return stmt;
   }
-  return { prepare, _users: users, _rooms: rooms };
+  return { prepare, _users: users, _rooms: rooms, _creditLog: creditLog, _flags: flags, _reports: reports };
 }
 
 function call(db, method, path, body, token) {
@@ -639,4 +771,92 @@ test("nnue quota: normal 2/day, member 5/day, developer unlimited", async () => 
     assert.equal(r.body.limit, null);
     assert.equal(r.body.remaining, null);
   }
+});
+
+test("credit: violation deduct with daily cap, ladder ban, appeal text", async () => {
+  const db = fakeDb();
+  const admin = await call(db, "POST", "/api/auth/register", { username: "cboss", password: "secret123" });
+  db._users[0].role = "developer";
+  const user = await call(db, "POST", "/api/auth/register", { username: "cplayer", password: "secret123" });
+  const uid = db._users[1].id;
+
+  const mine = await call(db, "GET", "/api/me/credit", undefined, user.body.token);
+  assert.equal(mine.body.credit, 100);
+  assert.equal(mine.body.appeal.email, "ykxstudio@muse.ai");
+
+  // 管理员扣 25 -> 75 跨警告档，不封禁
+  let r = await call(db, "POST", `/api/admin/users/${uid}/credit`, { delta: -25, reason: "测试" }, admin.body.token);
+  assert.equal(r.body.credit, 75);
+  assert.equal(db._users[1].banned, 0);
+  // 再扣 20 -> 55 跨 60 档，封 1 天
+  r = await call(db, "POST", `/api/admin/users/${uid}/credit`, { delta: -20 }, admin.body.token);
+  assert.equal(r.body.credit, 55);
+  assert.equal(db._users[1].banned, 1);
+  assert.ok(db._users[1].ban_until > Date.now());
+  // 登录被拒且带申诉联系方式
+  const login = await call(db, "POST", "/api/auth/login", { username: "cplayer", password: "secret123" });
+  assert.equal(login.status, 403);
+  assert.ok(login.body.error.includes("ykxstudio@muse.ai"));
+  assert.ok(login.body.error.includes("MotionLab-Physics"));
+  // 解封后加分恢复
+  await call(db, "POST", `/api/admin/users/${uid}/ban`, { banned: false }, admin.body.token);
+  r = await call(db, "POST", `/api/admin/users/${uid}/credit`, { delta: 45 }, admin.body.token);
+  assert.equal(r.body.credit, 100);
+  // 开发者豁免
+  const devAdj = await call(db, "POST", `/api/admin/users/${db._users[0].id}/credit`, { delta: -50 }, admin.body.token);
+  assert.equal(devAdj.status, 400);
+});
+
+test("credit: report warn/mute/ban deductions and major ban", async () => {
+  const db = fakeDb();
+  const admin = await call(db, "POST", "/api/auth/register", { username: "rboss", password: "secret123" });
+  db._users[0].role = "developer";
+  const reporter = await call(db, "POST", "/api/auth/register", { username: "reporter1", password: "secret123" });
+  const target = await call(db, "POST", "/api/auth/register", { username: "target1", password: "secret123" });
+  const tid = db._users[2].id;
+  await call(db, "POST", "/api/report", { targetId: tid, reason: "骂人" }, reporter.body.token);
+  let r = await call(db, "POST", "/api/admin/reports", { id: 1, action: "warn" }, admin.body.token);
+  assert.equal(r.status, 200);
+  assert.equal(db._users[2].credit, 95);
+  // 重复处理被拒
+  r = await call(db, "POST", "/api/admin/reports", { id: 1, action: "warn" }, admin.body.token);
+  assert.equal(r.status, 409);
+  await call(db, "POST", "/api/report", { targetId: tid, reason: "又骂人" }, reporter.body.token);
+  await call(db, "POST", "/api/admin/reports", { id: 2, action: "mute" }, admin.body.token);
+  assert.equal(db._users[2].credit, 85);
+  assert.equal(db._users[2].chat_muted, 1);
+  await call(db, "POST", "/api/report", { targetId: tid, reason: "重大违规" }, reporter.body.token);
+  await call(db, "POST", "/api/admin/reports", { id: 3, action: "ban" }, admin.body.token);
+  assert.equal(db._users[2].credit, 0);
+  assert.equal(db._users[2].banned, 1);
+  assert.equal(db._users[2].ban_until, null);
+  // 解封恢复到 40
+  await call(db, "POST", `/api/admin/users/${tid}/ban`, { banned: false }, admin.body.token);
+  assert.equal(db._users[2].credit, 40);
+});
+
+test("credit: scan flags abnormal accounts, confirm deducts, ignore keeps", async () => {
+  const db = fakeDb();
+  const admin = await call(db, "POST", "/api/auth/register", { username: "sboss", password: "secret123" });
+  db._users[0].role = "developer";
+  await call(db, "POST", "/api/auth/register", { username: "alt1", password: "secret123" });
+  await call(db, "POST", "/api/auth/register", { username: "alt2", password: "secret123" });
+  await call(db, "POST", "/api/auth/register", { username: "alt3", password: "secret123" });
+  db._users.forEach((u, i) => { if (i > 0) u.register_ip = "samehash"; });
+  const scan = await call(db, "POST", "/api/admin/scan", {}, admin.body.token);
+  assert.equal(scan.status, 200);
+  assert.ok(scan.body.created >= 2);
+  const flags = await call(db, "GET", "/api/admin/flags", undefined, admin.body.token);
+  assert.ok(flags.body.flags.length >= 2);
+  assert.ok(flags.body.lowCredit.length >= 1);
+  const first = flags.body.flags[0];
+  const before = db._users.find((u) => u.id === first.user_id).credit;
+  const conf = await call(db, "POST", "/api/admin/flags", { id: first.id, action: "confirm" }, admin.body.token);
+  assert.equal(conf.body.credit, before - first.deduct);
+  const second = flags.body.flags[1];
+  await call(db, "POST", "/api/admin/flags", { id: second.id, action: "ignore" }, admin.body.token);
+  assert.equal(db._flags.find((f) => f.id === second.id).status, "ignored");
+  // 非开发者不能扫描
+  const user = await call(db, "POST", "/api/auth/register", { username: "normal1", password: "secret123" });
+  assert.equal((await call(db, "POST", "/api/admin/scan", {}, user.body.token)).status, 403);
 });

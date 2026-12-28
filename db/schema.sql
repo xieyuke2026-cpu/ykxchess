@@ -159,3 +159,12 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 -- users.member_until INTEGER (null = permanent member)
 -- announcements(id,kind,title,body,created_at); elo_history(id,user_id,elo,created_at)
 -- nnue_usage(user_id,day,count) UNIQUE(user_id,day): NNUE daily quota (Beijing day)
+
+-- 信誉度 / 异常检测（后端也会懒建）
+ALTER TABLE users ADD COLUMN credit INTEGER NOT NULL DEFAULT 100;
+ALTER TABLE users ADD COLUMN credit_penalty_level INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN credit_recovered_day TEXT;
+ALTER TABLE users ADD COLUMN register_ip TEXT;
+CREATE TABLE IF NOT EXISTS credit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, delta INTEGER NOT NULL, reason TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_credit_log_user ON credit_log (user_id, created_at);
+CREATE TABLE IF NOT EXISTS moderation_flags (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, deduct INTEGER NOT NULL DEFAULT 5, status TEXT NOT NULL DEFAULT 'pending', dedupe_key TEXT UNIQUE, created_at INTEGER NOT NULL, resolved_at INTEGER);

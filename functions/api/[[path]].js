@@ -268,6 +268,13 @@ async function handleRegister(db, request) {
       }
     } catch (e) { /* 邀请人无效则忽略 */ }
   }
+  try {
+    const ip = request.headers.get("CF-Connecting-IP") || "";
+    if (ip) {
+      await db.prepare("UPDATE users SET register_ip = ? WHERE id = ?")
+        .bind(await sha256Hex("ykx-ip:" + ip), userId).run();
+    }
+  } catch (e) { /* 列未建时忽略 */ }
   const inviteUntil = await grantInviteeReward(db, userId);
   const token = await createSession(db, userId);
   return json({
@@ -334,7 +341,7 @@ async function handleLogin(db, request) {
   if (user.banned) {
     const until = user.ban_until
       ? "（至 " + new Date(user.ban_until).toISOString().slice(0, 16).replace("T", " ") + " UTC）" : "";
-    return fail(403, "该账号已被封禁" + until + (user.ban_reason ? "：" + user.ban_reason : ""));
+    return fail(403, "该账号已被封禁" + until + (user.ban_reason ? "：" + user.ban_reason : "") + "。" + APPEAL_TEXT);
   }
   await db.prepare("DELETE FROM login_guard WHERE username_lower = ?").bind(lower).run();
   try {
@@ -872,8 +879,21 @@ async function handleAdminUserDetail(db, request, id) {
     db.prepare("SELECT type, title, body, is_read, created_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 20")
       .bind(uid).all(),
   ]);
+  let credit = null, creditLog = [], flags = [];
+  try {
+    const row = await loadCreditRow(db, uid);
+    if (row) credit = row.role === "developer" ? 100 : row.credit;
+    const logRows = await db.prepare(
+      "SELECT delta, reason, created_at FROM credit_log WHERE user_id = ? ORDER BY id DESC LIMIT 30"
+    ).bind(uid).all();
+    creditLog = logRows.results || [];
+    const flagRows = await db.prepare(
+      "SELECT id, kind, detail, deduct, status, created_at FROM moderation_flags WHERE user_id = ? ORDER BY id DESC LIMIT 30"
+    ).bind(uid).all();
+    flags = flagRows.results || [];
+  } catch (e) { /* 信誉表未建时为空 */ }
   return json({ ok: true, rooms: rooms.results || [], messages: messages.results || [],
-    notifications: notifications.results || [] });
+    notifications: notifications.results || [], credit, creditLog, flags });
 }
 
 async function handleAdminOverview(db, request) {
@@ -905,7 +925,7 @@ async function handleAdminUsers(db, request) {
   const rows = await db
     .prepare(
       "SELECT u.id, u.uid, u.username, u.nickname, u.role, u.created_at, u.banned, u.ban_reason, u.ban_until, " +
-        "u.permissions, u.room_daily_limit, u.member, u.member_since, u.member_until, u.member_application, u.chat_muted, u.chat_muted_until, u.elo, u.online_games, " +
+        "u.permissions, u.room_daily_limit, u.member, u.member_since, u.member_until, u.member_application, u.chat_muted, u.chat_muted_until, u.elo, u.online_games, COALESCE(u.credit, 100) AS credit, COALESCE(u.credit_penalty_level, 0) AS credit_penalty_level, " +
         "(SELECT COUNT(*) FROM rooms r WHERE r.created_by = u.id AND r.created_at >= ?) AS rooms_today, " +
         "(SELECT locked_until FROM login_guard g WHERE g.username_lower = u.username_lower) AS locked_until, " +
         "d.version AS data_version, d.updated_at AS data_updated_at, LENGTH(d.data) AS data_bytes, " +
@@ -981,6 +1001,8 @@ async function handleAdminDeleteUser(db, request, id) {
     "DELETE FROM elo_history WHERE user_id = ?",
     "DELETE FROM room_creations WHERE user_id = ?",
     "UPDATE users SET invited_by = NULL WHERE invited_by = ?",
+    "DELETE FROM credit_log WHERE user_id = ?",
+    "DELETE FROM moderation_flags WHERE user_id = ?",
   ]) {
     const binds = (sql.match(/\?/g) || []).length;
     await db.prepare(sql).bind(...Array(binds).fill(Number(id))).run().catch(() => {});
@@ -997,11 +1019,15 @@ async function handleAdminBan(db, request, id) {
   if (Number(id) === user.id) return fail(400, "不能封禁自己");
   const body = (await readJson(request)) || {};
   const banned = body.banned ? 1 : 0;
-  const reason = banned ? String(body.reason || "").slice(0, 100) : null;
+  const major = banned && Boolean(body.major);
+  const reason = banned ? String(body.reason || (major ? "重大违规" : "")).slice(0, 100) : null;
   let banUntil = null;
-  if (banned && body.durationHours) {
+  if (banned && !major && body.durationHours) {
     const hours = Number(body.durationHours);
     if (hours > 0 && hours <= 24 * 365) banUntil = Date.now() + hours * 3600000;
+  }
+  if (major) {
+    await applyCredit(db, Number(id), -100, "重大违规：" + (reason || "重大违规"), { forceZero: true, skipNotify: true });
   }
   await db
     .prepare("UPDATE users SET banned = ?, ban_reason = ?, ban_until = ? WHERE id = ?")
@@ -1009,11 +1035,22 @@ async function handleAdminBan(db, request, id) {
     .run();
   if (banned) {
     await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(Number(id)).run();
-    await notify(db, id, "ban", "账号已被封禁", reason || "如有疑问请联系开发者");
+    await notify(db, id, "ban", "账号已被封禁",
+      (reason || "违反社区规则") + (banUntil ? "（至 " + new Date(banUntil).toISOString().slice(0, 16).replace("T", " ") + " UTC）" : "（永久）") + "。" + APPEAL_TEXT);
   } else {
+    try {
+      const cur = await db.prepare("SELECT COALESCE(credit, 100) AS credit FROM users WHERE id = ?")
+        .bind(Number(id)).first();
+      if (cur && cur.credit <= 0) {
+        await db.prepare("UPDATE users SET credit = 40, credit_penalty_level = 3 WHERE id = ?")
+          .bind(Number(id)).run();
+        await db.prepare("INSERT INTO credit_log (user_id, delta, reason, created_at) VALUES (?, ?, ?, ?)")
+          .bind(Number(id), 40, "解封恢复信誉", Date.now()).run();
+      }
+    } catch (e) { /* 信誉列未建时忽略 */ }
     await notify(db, id, "unban", "账号已解封", "欢迎回来");
   }
-  await adminLog(db, user.username, banned ? "封禁" : "解封", "user#" + id,
+  await adminLog(db, user.username, major ? "重大违规封禁" : banned ? "封禁" : "解封", "user#" + id,
     (reason || "") + (banUntil ? " 至 " + new Date(banUntil).toISOString() : banned ? " 永久" : ""));
   return json({ ok: true });
 }
@@ -1434,7 +1471,10 @@ async function handleChatSend(db, request, code) {
       ? "，至 " + new Date(me.chat_muted_until).toISOString().slice(0, 16).replace("T", " ") + " UTC" : ""));
   }
   const violation = chatViolation(text);
-  if (violation) return fail(400, "消息未通过审查（包含违规内容）");
+  if (violation) {
+    await deductViolation(db, user, "违规留言");
+    return fail(400, "消息未通过审查（包含违规内容），信誉分 -2");
+  }
   if (me.role !== "developer") {
     const limit = me.member ? 200 : 50;
     const countRow = await db
@@ -1798,9 +1838,35 @@ async function handleAdminReports(db, request) {
     return json({ ok: true, reports: rows.results || [] });
   }
   const body = (await readJson(request)) || {};
+  const action = ["warn", "mute", "ban", "close", "open"].includes(body.action)
+    ? body.action : (body.status === "open" ? "open" : "close");
+  const report = await db.prepare("SELECT id, target_id, status FROM reports WHERE id = ?")
+    .bind(Number(body.id)).first();
+  if (!report) return fail(404, "举报不存在");
+  if (action !== "open" && report.status !== "open") return fail(409, "举报已处理");
+  const targetId = report.target_id;
+  if (action === "warn") {
+    await notify(db, targetId, "warn", "违规警告",
+      "你的行为被举报并经开发者确认属实，请遵守社区规则。信誉分 -5。" + APPEAL_TEXT);
+    await applyCredit(db, targetId, -5, "举报处理：警告");
+  } else if (action === "mute") {
+    const until = Date.now() + 24 * 3600000;
+    await db.prepare("UPDATE users SET chat_muted = 1, chat_muted_until = ? WHERE id = ?")
+      .bind(until, targetId).run();
+    await notify(db, targetId, "mute", "你已被禁言",
+      "举报处理：禁言 24 小时，信誉分 -10。" + APPEAL_TEXT);
+    await applyCredit(db, targetId, -10, "举报处理：禁言");
+  } else if (action === "ban") {
+    await applyCredit(db, targetId, -100, "重大违规：举报处理封禁", { forceZero: true, skipNotify: true });
+    await db.prepare("UPDATE users SET banned = 1, ban_reason = ?, ban_until = NULL WHERE id = ?")
+      .bind("重大违规（举报处理）", targetId).run();
+    await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(targetId).run();
+    await notify(db, targetId, "ban", "账号已被封禁",
+      "重大违规，永久封禁，信誉分清零。" + APPEAL_TEXT);
+  }
   await db.prepare("UPDATE reports SET status = ? WHERE id = ?")
-    .bind(body.status === "open" ? "open" : "closed", Number(body.id)).run();
-  await adminLog(db, user.username, "处理举报", "report#" + body.id, body.status || "closed");
+    .bind(action === "open" ? "open" : "closed", Number(body.id)).run();
+  await adminLog(db, user.username, "处理举报", "report#" + body.id, action);
   return json({ ok: true });
 }
 
@@ -2132,7 +2198,10 @@ async function handleActivitySuggest(db, request) {
   const text = String(body.body || "").trim();
   if (text.length < 10) return fail(400, "建议至少 10 个字");
   if (text.length > 500) return fail(400, "建议最多 500 个字");
-  if (chatViolation(text)) return fail(400, "建议未通过审查（包含违规内容）");
+  if (chatViolation(text)) {
+    await deductViolation(db, user, "违规留言");
+    return fail(400, "建议未通过审查（包含违规内容），信誉分 -2");
+  }
   const cnt = await db.prepare(
     "SELECT COUNT(*) AS n FROM suggestions WHERE user_id = ?"
   ).bind(user.id).first();
@@ -2212,6 +2281,380 @@ async function handleAdminSuggestions(db, request) {
 }
 
 
+
+/* ---------------- 信誉度 / 异常检测 ----------------
+   信誉分 0-100，默认 100。扣分跨档自动处罚（开发者豁免）：
+   <80 警告 / <60 封 1 天 / <40 封 7 天 / <20 封 30 天 / <=0 永久封禁。
+   异常对局与异常账号由检测标记进待审列表，admin 确认后才扣分。 */
+
+const APPEAL_TEXT =
+  "申诉联系：Reddit u/MotionLab-Physics、GitHub 仓库 xieyuke2026-cpu/ykxchess、邮箱 ykxstudio@muse.ai。" +
+  " Appeal: Reddit u/MotionLab-Physics, GitHub xieyuke2026-cpu/ykxchess, email ykxstudio@muse.ai.";
+const CREDIT_BAN_DAYS = [0, 0, 1, 7, 30, 0]; // 按档位 0-5，5 为永久
+
+function creditLevel(credit) {
+  if (credit <= 0) return 5;
+  if (credit < 20) return 4;
+  if (credit < 40) return 3;
+  if (credit < 60) return 2;
+  if (credit < 80) return 1;
+  return 0;
+}
+
+let creditSchemaReady = false;
+async function ensureCreditSchema(db) {
+  if (creditSchemaReady) return;
+  const stmts = [
+    "ALTER TABLE users ADD COLUMN credit INTEGER NOT NULL DEFAULT 100",
+    "ALTER TABLE users ADD COLUMN credit_penalty_level INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE users ADD COLUMN credit_recovered_day TEXT",
+    "ALTER TABLE users ADD COLUMN register_ip TEXT",
+    "CREATE TABLE IF NOT EXISTS credit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, delta INTEGER NOT NULL, reason TEXT NOT NULL, created_at INTEGER NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS idx_credit_log_user ON credit_log (user_id, created_at)",
+    "CREATE TABLE IF NOT EXISTS moderation_flags (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, deduct INTEGER NOT NULL DEFAULT 5, status TEXT NOT NULL DEFAULT 'pending', dedupe_key TEXT UNIQUE, created_at INTEGER NOT NULL, resolved_at INTEGER)",
+  ];
+  for (const sql of stmts) {
+    try { await db.prepare(sql).run(); } catch (e) { /* 已存在或测试假库，忽略 */ }
+  }
+  creditSchemaReady = true;
+}
+
+async function loadCreditRow(db, userId) {
+  return db.prepare(
+    "SELECT id, role, banned, ban_until, COALESCE(credit, 100) AS credit, " +
+    "COALESCE(credit_penalty_level, 0) AS credit_penalty_level, credit_recovered_day " +
+    "FROM users WHERE id = ?"
+  ).bind(Number(userId)).first();
+}
+
+/* 每日恢复：无违规日子每天 +1（上限 100），懒结算。信誉清零（重大违规）不恢复。 */
+async function settleCreditRecovery(db, userId) {
+  try {
+    const row = await loadCreditRow(db, userId);
+    if (!row || row.role === "developer") return row;
+    const today = beijingDay(Date.now());
+    if (!row.credit_recovered_day) {
+      await db.prepare("UPDATE users SET credit_recovered_day = ? WHERE id = ?")
+        .bind(today, row.id).run();
+      return row;
+    }
+    if (row.credit_recovered_day >= today || row.credit <= 0 || row.credit >= 100) {
+      if (row.credit_recovered_day < today) {
+        await db.prepare("UPDATE users SET credit_recovered_day = ? WHERE id = ?")
+          .bind(today, row.id).run();
+      }
+      return row;
+    }
+    const days = Math.floor(
+      (Date.parse(today + "T00:00:00Z") - Date.parse(row.credit_recovered_day + "T00:00:00Z")) / 86400000
+    );
+    const gain = Math.max(0, Math.min(days, 100 - row.credit));
+    const next = row.credit + gain;
+    await db.prepare(
+      "UPDATE users SET credit = ?, credit_penalty_level = ?, credit_recovered_day = ? WHERE id = ?"
+    ).bind(next, creditLevel(next), today, row.id).run();
+    if (gain > 0) {
+      await db.prepare("INSERT INTO credit_log (user_id, delta, reason, created_at) VALUES (?, ?, ?, ?)")
+        .bind(row.id, gain, "每日恢复", Date.now()).run();
+    }
+    row.credit = next;
+    row.credit_penalty_level = creditLevel(next);
+    return row;
+  } catch (e) { return null; }
+}
+
+/* 调整信誉分并按阶梯处罚。delta 可正可负；opts.forceZero 清零；opts.skipNotify 跳过处罚通知（调用方自发）。 */
+async function applyCredit(db, userId, delta, reason, opts) {
+  opts = opts || {};
+  try {
+    await settleCreditRecovery(db, userId);
+    const row = await loadCreditRow(db, userId);
+    if (!row || row.role === "developer") return null;
+    const before = row.credit;
+    const after = opts.forceZero ? 0 : Math.max(0, Math.min(100, before + delta));
+    const realDelta = after - before;
+    const oldLevel = row.credit_penalty_level || 0;
+    const newLevel = creditLevel(after);
+    const storedLevel = realDelta > 0 ? newLevel : Math.max(oldLevel, newLevel);
+    await db.prepare("UPDATE users SET credit = ?, credit_penalty_level = ? WHERE id = ?")
+      .bind(after, storedLevel, row.id).run();
+    if (realDelta !== 0) {
+      await db.prepare("INSERT INTO credit_log (user_id, delta, reason, created_at) VALUES (?, ?, ?, ?)")
+        .bind(row.id, realDelta, String(reason || "信誉调整").slice(0, 200), Date.now()).run();
+    }
+    if (realDelta < 0 && newLevel > oldLevel) {
+      if (newLevel === 1) {
+        if (!opts.skipNotify) {
+          await notify(db, row.id, "credit", "信誉警告",
+            "你的信誉分已降至 " + after + "，请遵守社区规则，继续违规将导致封禁。" + APPEAL_TEXT);
+        }
+      } else {
+        const days = CREDIT_BAN_DAYS[newLevel];
+        const until = newLevel >= 5 ? null : Date.now() + days * 86400000;
+        await db.prepare("UPDATE users SET banned = 1, ban_reason = ?, ban_until = ? WHERE id = ?")
+          .bind("信誉分过低（" + after + "）", until, row.id).run();
+        await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(row.id).run();
+        if (!opts.skipNotify) {
+          await notify(db, row.id, "ban", "账号已被封禁",
+            "信誉分降至 " + after + "，" + (until
+              ? "封禁 " + days + " 天（至 " + new Date(until).toISOString().slice(0, 16).replace("T", " ") + " UTC）"
+              : "永久封禁") + "。" + APPEAL_TEXT);
+        }
+        await adminLog(db, "system", "信誉阶梯封禁", "user#" + row.id,
+          "credit " + before + " -> " + after + (until ? " 至 " + new Date(until).toISOString() : " 永久"));
+      }
+    }
+    return { before, after, level: newLevel };
+  } catch (e) { return null; }
+}
+
+/* 违规留言被审查拦截：每次 -2，每人每天最多扣 10（防误伤刷爆），开发者豁免 */
+async function deductViolation(db, user, source) {
+  if (!user || user.role === "developer") return;
+  try {
+    const row = await db.prepare(
+      "SELECT COALESCE(SUM(-delta), 0) AS used FROM credit_log " +
+      "WHERE user_id = ? AND reason LIKE '违规留言%' AND created_at >= ?"
+    ).bind(user.id, startOfTodayBeijing(Date.now())).first();
+    const used = row ? row.used : 0;
+    if (used >= 10) return;
+    await applyCredit(db, user.id, -Math.min(2, 10 - used), source || "违规留言");
+  } catch (e) { /* 信誉表异常不阻塞拦截本身 */ }
+}
+
+async function handleMyCredit(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  await settleCreditRecovery(db, user.id);
+  const row = await loadCreditRow(db, user.id).catch(() => null);
+  const credit = user.role === "developer" ? 100 : (row ? row.credit : 100);
+  let log = [];
+  try {
+    const rows = await db.prepare(
+      "SELECT delta, reason, created_at FROM credit_log WHERE user_id = ? ORDER BY id DESC LIMIT 20"
+    ).bind(user.id).all();
+    log = (rows.results || []).map((r) => ({ delta: r.delta, reason: r.reason, createdAt: r.created_at }));
+  } catch (e) { /* 表未建时为空 */ }
+  return json({
+    ok: true, credit, level: creditLevel(credit), log,
+    appeal: {
+      reddit: "https://www.reddit.com/user/MotionLab-Physics",
+      github: "https://github.com/xieyuke2026-cpu/ykxchess",
+      email: "ykxstudio@muse.ai",
+    },
+  });
+}
+
+async function handleAdminCredit(db, request, id) {
+  const { user, error } = await adminUser(db, request);
+  if (error) return error;
+  const body = (await readJson(request)) || {};
+  const delta = Number(body.delta);
+  if (!Number.isInteger(delta) || delta === 0 || delta < -100 || delta > 100) {
+    return fail(400, "调整值需为 -100 到 100 的非零整数");
+  }
+  const target = await db.prepare("SELECT id, role FROM users WHERE id = ?").bind(Number(id)).first();
+  if (!target) return fail(404, "用户不存在");
+  if (target.role === "developer") return fail(400, "开发者信誉豁免，不能调整");
+  const reason = "管理员调整" + (body.reason ? "：" + String(body.reason).slice(0, 100) : "");
+  const r = await applyCredit(db, Number(id), delta, reason);
+  await adminLog(db, user.username, "调整信誉", "user#" + id,
+    delta + (r ? "（" + r.before + " -> " + r.after + "）" : ""));
+  return json({ ok: true, credit: r ? r.after : null });
+}
+
+/* ---- 异常检测：只标记待审，不自动扣分 ---- */
+
+async function addFlag(db, userId, kind, detail, deduct, dedupeKey) {
+  try {
+    const r = await db.prepare(
+      "INSERT OR IGNORE INTO moderation_flags (user_id, kind, detail, deduct, status, dedupe_key, created_at) " +
+      "VALUES (?, ?, ?, ?, 'pending', ?, ?)"
+    ).bind(Number(userId), kind, String(detail).slice(0, 300), deduct, dedupeKey, Date.now()).run();
+    return Boolean(r.meta && r.meta.changes);
+  } catch (e) { return false; }
+}
+
+async function scanAnomalies(db) {
+  let created = 0;
+  const now = Date.now();
+  const weekAgo = now - 7 * 86400000;
+  // 信誉恢复顺带结算
+  try {
+    const low = await db.prepare(
+      "SELECT id FROM users WHERE COALESCE(credit, 100) < 100 AND COALESCE(credit, 100) > 0 LIMIT 200"
+    ).all();
+    for (const u of low.results || []) await settleCreditRecovery(db, u.id);
+  } catch (e) { /* 忽略 */ }
+
+  // 异常对局：短局认输（计分局 <10 步认输）、同对手短时间多局单向胜负
+  try {
+    const rooms = await db.prepare(
+      "SELECT id, code, white_id, black_id, moves, result, reason, created_at, updated_at FROM rooms " +
+      "WHERE status = 'finished' AND white_id IS NOT NULL AND black_id IS NOT NULL AND updated_at >= ? " +
+      "ORDER BY updated_at DESC LIMIT 500"
+    ).bind(weekAgo).all();
+    const pairGames = new Map();
+    for (const r of rooms.results || []) {
+      const plies = parseMoves(r).length;
+      const resignSide = r.reason === "白方认输" ? r.white_id
+        : r.reason === "黑方认输" ? r.black_id : null;
+      if (resignSide && plies >= 4 && plies < 20) {
+        if (await addFlag(db, resignSide, "abnormal_game",
+          "短局认输：房间 " + r.code + " 仅 " + plies + " 步认输（计分局）", 5,
+          "short_resign:" + r.code)) created++;
+      }
+      if (r.result === "1-0" || r.result === "0-1") {
+        const winner = r.result === "1-0" ? r.white_id : r.black_id;
+        const loser = r.result === "1-0" ? r.black_id : r.white_id;
+        const key = winner + ">" + loser;
+        if (!pairGames.has(key)) pairGames.set(key, []);
+        pairGames.get(key).push(r);
+      }
+    }
+    for (const [key, games] of pairGames) {
+      if (games.length < 5) continue;
+      const [winner, loser] = key.split(">").map(Number);
+      const span = Math.max(...games.map((g) => g.updated_at)) - Math.min(...games.map((g) => g.updated_at));
+      if (span > 86400000) continue;
+      const day = beijingDay(Math.max(...games.map((g) => g.updated_at)));
+      if (await addFlag(db, loser, "abnormal_game",
+        "同对手单向输赢：24 小时内对 user#" + winner + " 连输 " + games.length + " 局", 5,
+        "oneway:" + loser + ":" + winner + ":" + day)) created++;
+      if (await addFlag(db, winner, "abnormal_game",
+        "同对手单向输赢：24 小时内对 user#" + loser + " 连赢 " + games.length + " 局", 5,
+        "oneway:" + winner + ":" + loser + ":" + day)) created++;
+    }
+  } catch (e) { /* 检测失败不阻塞 */ }
+
+  // 异常账号：同 IP 多注册、邀请环/同 IP 邀请、新号高频私信或举报
+  try {
+    const ipGroups = await db.prepare(
+      "SELECT register_ip, COUNT(*) AS n FROM users WHERE register_ip IS NOT NULL " +
+      "GROUP BY register_ip HAVING n >= 3"
+    ).all();
+    for (const g of ipGroups.results || []) {
+      const members = await db.prepare(
+        "SELECT id, created_at FROM users WHERE register_ip = ? ORDER BY created_at"
+      ).bind(g.register_ip).all();
+      const list = members.results || [];
+      const span = list.length ? list[list.length - 1].created_at - list[0].created_at : 0;
+      if (span > 7 * 86400000) continue;
+      for (const m of list.slice(1)) {
+        if (await addFlag(db, m.id, "abnormal_account",
+          "同 IP 短时间多注册（共 " + g.n + " 个账号）", 10,
+          "same_ip:" + m.id + ":" + g.n)) created++;
+      }
+    }
+  } catch (e) { /* register_ip 列未建时跳过 */ }
+  try {
+    const invited = await db.prepare(
+      "SELECT u.id, u.invited_by, u.register_ip AS ip, v.register_ip AS inviter_ip, v.invited_by AS inviter_invited_by " +
+      "FROM users u JOIN users v ON v.id = u.invited_by WHERE u.invited_by IS NOT NULL LIMIT 500"
+    ).all();
+    for (const r of invited.results || []) {
+      if (r.inviter_invited_by === r.id) {
+        if (await addFlag(db, r.id, "abnormal_account",
+          "邀请环：与邀请人 user#" + r.invited_by + " 互邀", 10, "invite_ring:" + r.id)) created++;
+      } else if (r.ip && r.inviter_ip && r.ip === r.inviter_ip) {
+        if (await addFlag(db, r.id, "abnormal_account",
+          "同 IP 邀请：与邀请人 user#" + r.invited_by + " 注册 IP 相同", 10,
+          "invite_same_ip:" + r.id)) created++;
+      }
+    }
+  } catch (e) { /* 忽略 */ }
+  try {
+    const fresh = await db.prepare(
+      "SELECT id FROM users WHERE created_at >= ? LIMIT 200"
+    ).bind(now - 86400000).all();
+    for (const u of fresh.results || []) {
+      const dms = await db.prepare(
+        "SELECT COUNT(*) AS n FROM dms WHERE from_id = ? AND created_at >= ?"
+      ).bind(u.id, now - 3600000).first().catch(() => null);
+      const reps = await db.prepare(
+        "SELECT COUNT(*) AS n FROM reports WHERE reporter_id = ? AND created_at >= ?"
+      ).bind(u.id, now - 3600000).first().catch(() => null);
+      if (dms && dms.n >= 30) {
+        if (await addFlag(db, u.id, "abnormal_account",
+          "新号高频私信：1 小时内 " + dms.n + " 条", 10,
+          "fresh_dm:" + u.id + ":" + beijingDay(now))) created++;
+      }
+      if (reps && reps.n >= 5) {
+        if (await addFlag(db, u.id, "abnormal_account",
+          "新号高频举报：1 小时内 " + reps.n + " 次", 10,
+          "fresh_report:" + u.id + ":" + beijingDay(now))) created++;
+      }
+    }
+  } catch (e) { /* 忽略 */ }
+  return created;
+}
+
+async function handleAdminWarn(db, request, id) {
+  const { user, error } = await adminUser(db, request);
+  if (error) return error;
+  if (Number(id) === user.id) return fail(400, "不能警告自己");
+  const body = (await readJson(request)) || {};
+  const reason = String(body.reason || "违反社区规则").slice(0, 100);
+  await notify(db, id, "warn", "违规警告",
+    reason + "。信誉分 -5，请遵守社区规则。" + APPEAL_TEXT);
+  const r = await applyCredit(db, Number(id), -5, "管理员警告：" + reason);
+  await adminLog(db, user.username, "警告", "user#" + id,
+    reason + (r ? "（信誉 " + r.before + " -> " + r.after + "）" : ""));
+  return json({ ok: true, credit: r ? r.after : null });
+}
+
+async function handleAdminScan(db, request) {
+  const { user, error } = await adminUser(db, request);
+  if (error) return error;
+  const created = await scanAnomalies(db);
+  const pending = await db.prepare(
+    "SELECT COUNT(*) AS n FROM moderation_flags WHERE status = 'pending'"
+  ).first().catch(() => null);
+  await adminLog(db, user.username, "异常检测扫描", "", "新增标记 " + created);
+  return json({ ok: true, created, pending: pending ? pending.n : 0 });
+}
+
+async function handleAdminFlags(db, request) {
+  const { user, error } = await adminUser(db, request);
+  if (error) return error;
+  if (request.method === "GET") {
+    const rows = await db.prepare(
+      "SELECT f.id, f.user_id, f.kind, f.detail, f.deduct, f.status, f.created_at, " +
+      "u.username, u.nickname, COALESCE(u.credit, 100) AS credit " +
+      "FROM moderation_flags f JOIN users u ON u.id = f.user_id " +
+      "ORDER BY (f.status = 'pending') DESC, f.created_at DESC LIMIT 100"
+    ).all().catch(() => ({ results: [] }));
+    const low = await db.prepare(
+      "SELECT id, uid, username, nickname, role, banned, COALESCE(credit, 100) AS credit " +
+      "FROM users ORDER BY credit ASC, id ASC LIMIT 20"
+    ).all().catch(() => ({ results: [] }));
+    return json({ ok: true, flags: rows.results || [], lowCredit: low.results || [] });
+  }
+  const body = (await readJson(request)) || {};
+  const flag = await db.prepare("SELECT * FROM moderation_flags WHERE id = ?")
+    .bind(Number(body.id)).first();
+  if (!flag) return fail(404, "标记不存在");
+  if (flag.status !== "pending") return fail(409, "标记已处理");
+  if (body.action === "confirm") {
+    await db.prepare("UPDATE moderation_flags SET status = 'confirmed', resolved_at = ? WHERE id = ?")
+      .bind(Date.now(), flag.id).run();
+    const r = await applyCredit(db, flag.user_id, -Math.abs(flag.deduct || 5),
+      (flag.kind === "abnormal_game" ? "异常对局" : "异常账号") + "：" + flag.detail);
+    await adminLog(db, user.username, "确认异常标记", "flag#" + flag.id,
+      "user#" + flag.user_id + " 扣 " + Math.abs(flag.deduct || 5) +
+      (r ? "（" + r.before + " -> " + r.after + "）" : ""));
+    return json({ ok: true, credit: r ? r.after : null });
+  }
+  if (body.action === "ignore") {
+    await db.prepare("UPDATE moderation_flags SET status = 'ignored', resolved_at = ? WHERE id = ?")
+      .bind(Date.now(), flag.id).run();
+    await adminLog(db, user.username, "忽略异常标记", "flag#" + flag.id, "user#" + flag.user_id);
+    return json({ ok: true });
+  }
+  return fail(400, "未知操作");
+}
+
+
 /* ---------------- NNUE 每日额度（普通 2 局 / 会员 5 局 / 开发者不限） ---------------- */
 
 function beijingDay(now) {
@@ -2280,13 +2723,14 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.28.2", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.29.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
   }
   try {
     await ensureActivitySchema(env.DB);
+    await ensureCreditSchema(env.DB);
     /* 维护模式：除健康检查、管理员接口外，普通用户与会员一律禁止操作；开发者豁免 */
     const maintenance = await getMaintenance(env.DB);
     if (maintenance.value && !path.startsWith("/api/admin/")) {
@@ -2423,7 +2867,10 @@ export async function onRequest(context) {
         const body = (await readJson(request)) || {};
         const text = String(body.body || "").trim().slice(0, 500);
         if (!text) return fail(400, "消息不能为空");
-        if (chatViolation(text)) return fail(400, "消息未通过审查（包含违规内容）");
+        if (chatViolation(text)) {
+          await deductViolation(env.DB, user, "违规留言");
+          return fail(400, "消息未通过审查（包含违规内容），信誉分 -2");
+        }
         const other = await env.DB.prepare(
           "SELECT id, banned FROM users WHERE id = ?").bind(otherId).first();
         if (!other || other.banned) return fail(404, "用户不存在");
@@ -2452,6 +2899,9 @@ export async function onRequest(context) {
     }
     if (path === "/api/report" && request.method === "POST") return await handleReport(env.DB, request);
     if (path === "/api/admin/reports") return await handleAdminReports(env.DB, request);
+    if (path === "/api/me/credit" && request.method === "GET") return await handleMyCredit(env.DB, request);
+    if (path === "/api/admin/scan" && request.method === "POST") return await handleAdminScan(env.DB, request);
+    if (path === "/api/admin/flags") return await handleAdminFlags(env.DB, request);
     if (path === "/api/member/apply" && request.method === "POST") return await handleMemberApply(env.DB, request);
     if (path === "/api/notifications" && request.method === "GET") return await handleNotifications(env.DB, request);
     if (path === "/api/push/subscribe") return await handlePushSubscribe(env.DB, request, env);
@@ -2488,7 +2938,7 @@ export async function onRequest(context) {
     if (path === "/api/admin/messages" && request.method === "GET") return await handleAdminMessages(env.DB, request);
     const adminDeleteMessage = path.match(/^\/api\/admin\/messages\/(\d+)$/);
     if (adminDeleteMessage && request.method === "DELETE") return await handleAdminDeleteMessage(env.DB, request, adminDeleteMessage[1]);
-    const adminUserMatch = path.match(/^\/api\/admin\/users\/(\d+)\/(role|reset-password|ban|permissions|force-logout|unlock|member|mute)$/);
+    const adminUserMatch = path.match(/^\/api\/admin\/users\/(\d+)\/(role|reset-password|ban|permissions|force-logout|unlock|member|mute|credit|warn)$/);
     if (adminUserMatch && request.method === "POST") {
       if (adminUserMatch[2] === "role") return await handleAdminSetRole(env.DB, request, adminUserMatch[1]);
       if (adminUserMatch[2] === "ban") return await handleAdminBan(env.DB, request, adminUserMatch[1]);
@@ -2497,6 +2947,8 @@ export async function onRequest(context) {
       if (adminUserMatch[2] === "unlock") return await handleAdminUnlock(env.DB, request, adminUserMatch[1]);
       if (adminUserMatch[2] === "member") return await handleAdminMember(env.DB, request, adminUserMatch[1]);
       if (adminUserMatch[2] === "mute") return await handleAdminMute(env.DB, request, adminUserMatch[1]);
+      if (adminUserMatch[2] === "credit") return await handleAdminCredit(env.DB, request, adminUserMatch[1]);
+      if (adminUserMatch[2] === "warn") return await handleAdminWarn(env.DB, request, adminUserMatch[1]);
       return await handleAdminResetPassword(env.DB, request, adminUserMatch[1]);
     }
     const adminDeleteUser = path.match(/^\/api\/admin\/users\/(\d+)$/);
