@@ -155,6 +155,10 @@ function fakeDb() {
           const u = users.find((x) => x.id === args[0]);
           return u ? { ...u, credit: u.credit ?? 100 } : null;
         }
+        if (sql.includes("member_since") && sql.includes("FROM users WHERE id")) {
+          const u = users.find((x) => x.id === args[0]);
+          return u ? { ...u, credit: u.credit ?? 100 } : null;
+        }
         if (sql.includes("SELECT id FROM users WHERE id")) {
           return users.find((x) => x.id === args[0]) || null;
         }
@@ -382,7 +386,7 @@ function fakeDb() {
           flags.push({ id: nextFlagId++, user_id: args[0], kind: args[1], detail: args[2],
             deduct: args[3], status: "pending", dedupe_key: args[4], created_at: args[5],
             room_code: args[6] || null, ai_review: null, ai_review_at: null });
-          return { meta: { changes: 1 } };
+          return { meta: { changes: 1, last_row_id: flags[flags.length - 1].id } };
         }
         if (sql.startsWith("UPDATE moderation_flags SET status")) {
           const f = flags.find((x) => x.id === args[1]);
@@ -396,8 +400,13 @@ function fakeDb() {
         }
         if (sql.startsWith("INSERT INTO reports")) {
           reports.push({ id: nextReportId++, reporter_id: args[0], target_id: args[1],
-            reason: args[2], context: args[3], status: "open", created_at: args[4] });
-          return { meta: { changes: 1 } };
+            reason: args[2], context: args[3], status: "open", created_at: args[4], ai_review: null, ai_review_at: null });
+          return { meta: { changes: 1, last_row_id: reports[reports.length - 1].id } };
+        }
+        if (sql.startsWith("UPDATE reports SET ai_review")) {
+          const r = reports.find((x) => x.id === args[2]);
+          if (r) { r.ai_review = args[0]; r.ai_review_at = args[1]; }
+          return { meta: { changes: r ? 1 : 0 } };
         }
         if (sql.startsWith("UPDATE reports SET status")) {
           const r = reports.find((x) => x.id === args[1]);
@@ -415,6 +424,47 @@ function fakeDb() {
         }
         if (sql.includes("FROM notifications")) {
           return { results: notifications.filter((n) => n.user_id === args[0]).slice().reverse() };
+        }
+        if (sql.includes("FROM sessions WHERE user_id")) {
+          return { results: [...sessions.values()].filter((x) => x.user_id === args[0])
+            .map((x) => ({ created_at: x.created_at, expires_at: x.expires_at, last_seen_at: x.last_seen_at || null })) };
+        }
+        if (sql.includes("FROM reports r JOIN users") && sql.includes("AS reporter_name") && sql.includes("AS target_name")) {
+          return { results: [...reports].reverse().map((r) => ({ ...r,
+            reporter_name: (users.find((u) => u.id === r.reporter_id) || {}).username,
+            target_name: (users.find((u) => u.id === r.target_id) || {}).username })) };
+        }
+        if (sql.includes("FROM reports r JOIN users")) {
+          const byReporter = sql.includes("r.reporter_id = ?");
+          return { results: reports.filter((r) => byReporter ? r.reporter_id === args[0] : r.target_id === args[0])
+            .map((r) => ({ ...r,
+              target_name: (users.find((u) => u.id === r.target_id) || {}).username,
+              reporter_name: (users.find((u) => u.id === r.reporter_id) || {}).username })) };
+        }
+        if (sql.includes("FROM reports r") && sql.includes("reporter_name")) {
+          return { results: [...reports].reverse().map((r) => ({ ...r,
+            reporter_name: (users.find((u) => u.id === r.reporter_id) || {}).username,
+            target_name: (users.find((u) => u.id === r.target_id) || {}).username })) };
+        }
+        if (sql.includes("FROM admin_logs")) return { results: [] };
+        if (sql.includes("FROM dms WHERE from_id")) {
+          return { results: dms.filter((d) => d.from_id === args[0]).slice().reverse() };
+        }
+        if (sql.includes("FROM messages WHERE user_id")) {
+          return { results: messages.filter((m) => m.user_id === args[0]).slice().reverse() };
+        }
+        if (sql.includes("FROM credit_log c")) {
+          return { results: creditLog.slice().reverse().map((l, i) => ({ id: i + 1, ...l,
+            username: (users.find((u) => u.id === l.user_id) || {}).username })) };
+        }
+        if (sql.includes("FROM users ORDER BY id LIMIT")) {
+          return { results: users.map((u) => ({ ...u, credit: u.credit ?? 100 })) };
+        }
+        if (sql.includes("FROM rooms ORDER BY created_at DESC")) {
+          return { results: [...rooms].reverse() };
+        }
+        if (sql.includes("FROM reports WHERE target_id")) {
+          return { results: reports.filter((r) => r.target_id === args[0]).slice().reverse() };
         }
         if (sql.includes("FROM messages")) {
           return { results: messages.filter((m) => !sql.includes("room_code") || (m.room_code === args[0] && !m.deleted)) };
@@ -949,4 +999,107 @@ test("admin game view + ai review config/review (mocked DeepSeek)", async () => 
   assert.equal(flag2.ai_review.suggestedDeduct, "5");
   // AI 只建议，不自动扣分
   assert.equal(db._users[1].credit, 100);
+});
+
+function mockAi(content) {
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return new Response(JSON.stringify({ choices: [{ message: { content } }] }),
+      { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  return { restore: () => { globalThis.fetch = realFetch; }, calls: () => calls };
+}
+
+test("ai auto review on scan + toggle off + batch flags", async () => {
+  const db = fakeDb();
+  const admin = await call(db, "POST", "/api/auth/register", { username: "aboss", password: "secret123" });
+  db._users[0].role = "developer";
+  for (const n of ["aalt1", "aalt2", "aalt3"]) {
+    await call(db, "POST", "/api/auth/register", { username: n, password: "secret123" });
+  }
+  db._users.forEach((u, i) => { if (i > 0) u.register_ip = "samehash2"; });
+  await call(db, "POST", "/api/admin/ai-config",
+    { apiKey: "sk-testkey-9999", baseUrl: "https://api.deepseek.com", model: "deepseek-chat" }, admin.body.token);
+  const cfg = await call(db, "GET", "/api/admin/ai-config", undefined, admin.body.token);
+  assert.equal(cfg.body.config.autoScanReview, true);
+  assert.equal(cfg.body.config.autoReportReview, true);
+
+  const mock = mockAi('{"abnormal":true,"confidence":80,"reason":"同IP多注册疑似小号","suggestedDeduct":"10"}');
+  try {
+    const scan = await call(db, "POST", "/api/admin/scan", {}, admin.body.token);
+    assert.equal(scan.status, 200);
+    assert.ok(scan.body.created >= 2);
+    assert.equal(scan.body.aiReviewed, scan.body.created);
+    assert.equal(mock.calls(), scan.body.created);
+  } finally { mock.restore(); }
+  const flags = await call(db, "GET", "/api/admin/flags", undefined, admin.body.token);
+  assert.ok(flags.body.flags.every((f) => f.ai_review && f.ai_review.confidence === 80));
+  // AI 只建议，不自动扣分
+  assert.ok(db._users.slice(1).every((u) => u.credit === 100));
+
+  // 批量确认扣分 + 重复批量跳过
+  const ids = flags.body.flags.map((f) => f.id);
+  const batch = await call(db, "POST", "/api/admin/flags", { ids, action: "confirm" }, admin.body.token);
+  assert.equal(batch.body.processed, ids.length);
+  assert.equal(batch.body.skipped, 0);
+  const again = await call(db, "POST", "/api/admin/flags", { ids, action: "ignore" }, admin.body.token);
+  assert.equal(again.body.processed, 0);
+  assert.equal(again.body.skipped, ids.length);
+  assert.ok(db._users.slice(1).some((u) => u.credit < 100));
+
+  // 关掉自动评审后扫描不再调用 AI
+  await call(db, "POST", "/api/admin/ai-config", { autoScanReview: false }, admin.body.token);
+  const cfg2 = await call(db, "GET", "/api/admin/ai-config", undefined, admin.body.token);
+  assert.equal(cfg2.body.config.autoScanReview, false);
+  assert.equal(cfg2.body.config.bound, true);
+});
+
+test("report ai pre-review: auto on submit, manual, timeline, export", async () => {
+  const db = fakeDb();
+  const admin = await call(db, "POST", "/api/auth/register", { username: "pboss", password: "secret123" });
+  db._users[0].role = "developer";
+  const reporter = await call(db, "POST", "/api/auth/register", { username: "prep1", password: "secret123" });
+  await call(db, "POST", "/api/auth/register", { username: "ptarget", password: "secret123" });
+  const tid = db._users[2].id;
+  await call(db, "POST", "/api/admin/ai-config",
+    { apiKey: "sk-testkey-8888", baseUrl: "https://api.deepseek.com", model: "deepseek-chat" }, admin.body.token);
+
+  const mock = mockAi('{"abnormal":true,"confidence":65,"reason":"聊天记录有辱骂","suggestedAction":"warn"}');
+  try {
+    const r = await call(db, "POST", "/api/report", { targetId: tid, reason: "骂人" }, reporter.body.token);
+    assert.equal(r.status, 200);
+    assert.equal(mock.calls(), 1); // 提交即自动预审（测试环境无 waitUntil，同步完成）
+  } finally { mock.restore(); }
+  const list = await call(db, "GET", "/api/admin/reports", undefined, admin.body.token);
+  assert.equal(list.body.reports[0].ai_review.suggestedAction, "warn");
+  assert.equal(list.body.reports[0].ai_review.confidence, 65);
+  // 预审不自动处置
+  assert.equal(db._users[2].credit, 100);
+  assert.equal(list.body.reports[0].status, "open");
+
+  // 手动预审 + 未绑定报错路径在旧测试覆盖；这里验证处置仍人工
+  await call(db, "POST", "/api/admin/reports", { id: 1, action: "warn" }, admin.body.token);
+  assert.equal(db._users[2].credit, 95);
+
+  // 用户全景时间线
+  const detail = await call(db, "GET", `/api/admin/users/${tid}/detail`, undefined, admin.body.token);
+  assert.equal(detail.status, 200);
+  assert.equal(detail.body.user.username, "ptarget");
+  const kinds = detail.body.timeline.map((t) => t.kind);
+  assert.ok(kinds.includes("注册"));
+  assert.ok(kinds.includes("被举报"));
+  assert.ok(kinds.includes("信誉"));
+  assert.ok(detail.body.timeline[0].at >= detail.body.timeline[detail.body.timeline.length - 1].at);
+
+  // CSV 导出数据源
+  for (const type of ["users", "games", "credit"]) {
+    const exp = await call(db, "GET", `/api/admin/export?type=${type}`, undefined, admin.body.token);
+    assert.equal(exp.status, 200, type);
+    assert.ok(Array.isArray(exp.body.rows), type);
+  }
+  const creditExp = await call(db, "GET", "/api/admin/export?type=credit", undefined, admin.body.token);
+  assert.ok(creditExp.body.rows.some((r) => r.username === "ptarget" && r.delta === -5));
+  assert.equal((await call(db, "GET", "/api/admin/export?type=users", undefined, reporter.body.token)).status, 403);
 });

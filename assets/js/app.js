@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.30.0";
+  window.__APP_VERSION = "1.31.0";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;

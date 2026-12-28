@@ -169,3 +169,5 @@ CREATE TABLE IF NOT EXISTS credit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, use
 CREATE INDEX IF NOT EXISTS idx_credit_log_user ON credit_log (user_id, created_at);
 CREATE TABLE IF NOT EXISTS moderation_flags (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, deduct INTEGER NOT NULL DEFAULT 5, status TEXT NOT NULL DEFAULT 'pending', dedupe_key TEXT UNIQUE, created_at INTEGER NOT NULL, resolved_at INTEGER, room_code TEXT, ai_review TEXT, ai_review_at INTEGER);
 -- settings.ai_review_config: admin AI review provider config (developer-only, key never returned in plaintext)
+ALTER TABLE reports ADD COLUMN ai_review TEXT;
+ALTER TABLE reports ADD COLUMN ai_review_at INTEGER;
