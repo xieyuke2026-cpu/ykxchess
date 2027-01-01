@@ -77,6 +77,8 @@
       });
       actions.appendChild(b);
     });
+    el("modalClose").hidden = cfg.dismissible === false;
+    modalCtx.dismissible = cfg.dismissible !== false;
     modalCtx.onClose = cfg.onClose || null;
     modalCtx.prevFocus = document.activeElement;
     root.hidden = false;
@@ -99,7 +101,7 @@
   }
 
   if (document.addEventListener) { document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && el("modalRoot") && !el("modalRoot").hidden) { closeModal(); }
+    if (e.key === "Escape" && el("modalRoot") && !el("modalRoot").hidden && modalCtx.dismissible !== false) { closeModal(); }
   }); }
 
   function confirm(title, text, okLabel, onOk, cls) {

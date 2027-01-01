@@ -165,7 +165,8 @@
     a11yKeyboard: false,
     a11yScreenReader: false,
     a11yHighContrast: false,
-    a11yColorblind: false
+    a11yColorblind: false,
+    blockStrangerDms: false
   };
 
   // 导入/云快照的数值字段强转，防脏数据进 innerHTML
@@ -182,7 +183,7 @@
     st.analysisDepth = Math.round(num(st.analysisDepth, 6, 1, 30));
     st.analysisTimeMs = Math.round(num(st.analysisTimeMs, 2000, 100, 60000));
     st.avatarIndex = Math.round(num(st.avatarIndex, 0, 0, 99));
-    ["a11yKeyboard", "a11yScreenReader", "a11yHighContrast", "a11yColorblind"].forEach(function (k) {
+    ["a11yKeyboard", "a11yScreenReader", "a11yHighContrast", "a11yColorblind", "blockStrangerDms"].forEach(function (k) {
       st[k] = st[k] === true;
     });
     return st;

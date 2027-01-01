@@ -241,7 +241,7 @@ function publicUser(row) {
    不报错以兼容旧客户端。服务端权威数据（联机 ELO/会员/信誉等）不在快照内。 */
 const SNAPSHOT_THEMES = ["wood", "marble", "leather", "midnight", "classic"];
 const SNAPSHOT_PIECE_SETS = ["chessnut", "rhosgfx", "fantasy", "kiwensuwi", "celtic", "spatial", "firi"];
-const SNAPSHOT_BOOL_SETTINGS = ["darkMode", "animationsEnabled", "soundEnabled", "showLegalMoves", "showCoords", "showThinkingBar", "boardFlip", "openingHeatEnabled", "a11yKeyboard", "a11yScreenReader", "a11yHighContrast", "a11yColorblind"];
+const SNAPSHOT_BOOL_SETTINGS = ["darkMode", "animationsEnabled", "soundEnabled", "showLegalMoves", "showCoords", "showThinkingBar", "boardFlip", "openingHeatEnabled", "a11yKeyboard", "a11yScreenReader", "a11yHighContrast", "a11yColorblind", "blockStrangerDms"];
 const SNAPSHOT_NUM_SETTINGS = { panelOpacity: [0.3, 1], fontScale: [0.7, 1.6], difficulty: [0, 4], timeMinutes: [0, 180], analysisDepth: [1, 30], analysisTimeMs: [100, 60000], avatarIndex: [0, 99] };
 const LESSON_ID_RE = /^lesson-([1-9]|1[0-9]|20)$/;
 
@@ -4453,7 +4453,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.37.1", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
+    return json({ ok: true, service: "ykx-chess", version: "1.37.2", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
   }
   if (path === "/api/config" && request.method === "GET") {
     return json({ ok: true, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
@@ -4612,8 +4612,21 @@ export async function onRequest(context) {
           return fail(400, "消息未通过审查（包含违规内容），信誉分 -2");
         }
         const other = await env.DB.prepare(
-          "SELECT id, banned FROM users WHERE id = ?").bind(otherId).first();
+          "SELECT id, banned, role FROM users WHERE id = ?").bind(otherId).first();
         if (!other || other.banned) return fail(404, "用户不存在");
+        if (user.role !== "developer") {
+          const snap = await env.DB.prepare(
+            "SELECT data FROM user_data WHERE user_id = ?").bind(otherId).first().catch(() => null);
+          let blockStrangers = false;
+          try { blockStrangers = Boolean(snap && JSON.parse(snap.data).settings.blockStrangerDms); } catch (e) { /* ignore */ }
+          if (blockStrangers) {
+            const fr = await env.DB.prepare(
+              "SELECT id FROM friends WHERE status = 'accepted' AND " +
+              "((user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?))"
+            ).bind(user.id, otherId, otherId, user.id).first();
+            if (!fr) return fail(403, "对方已开启屏蔽陌生人私信，只有好友可以私信");
+          }
+        }
         if (user.chat_muted && user.role !== "developer" &&
             (!user.chat_muted_until || user.chat_muted_until > Date.now())) {
           return fail(403, "你已被禁言");

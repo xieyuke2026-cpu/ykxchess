@@ -163,6 +163,15 @@ function fakeDb() {
           const u = users.find((x) => x.id === args[0]);
           return u ? { ...u, credit: u.credit ?? 100 } : null;
         }
+        if (sql.includes("SELECT id, banned, role FROM users WHERE id")) {
+          return users.find((x) => x.id === args[0]) || null;
+        }
+        if (sql.includes("FROM friends WHERE status = 'accepted'")) {
+          return null;
+        }
+        if (sql.includes("MAX(created_at) AS t FROM dms")) {
+          return { t: null };
+        }
         if (sql.includes("SELECT id FROM users WHERE id")) {
           return users.find((x) => x.id === args[0]) || null;
         }
@@ -307,6 +316,10 @@ function fakeDb() {
         if (sql.startsWith("UPDATE users SET member_application")) {
           const u = users.find((x) => x.id === args[0]);
           if (u) u.member_application = sql.includes("'pending'") ? "pending" : "rejected";
+          return { meta: {} };
+        }
+        if (sql.startsWith("INSERT INTO dms")) {
+          dms.push({ from_id: args[0], to_id: args[1], body: args[2], created_at: args[3] });
           return { meta: {} };
         }
         if (sql.startsWith("INSERT INTO notifications")) {
@@ -686,7 +699,7 @@ test("cloud snapshot whitelist strips unknown keys and clamps values", async () 
   for (let i = 0; i < 900; i++) heat["fen" + i] = 5;
   const put = await call(db, "PUT", "/api/data", {
     data: {
-      settings: { theme: "wood", darkMode: true, difficulty: 99, evil: "<script>", panelOpacity: 5, a11yKeyboard: true, a11yScreenReader: "yes", a11yHighContrast: true, a11yColorblind: false, fontScale: 9 },
+      settings: { theme: "wood", darkMode: true, difficulty: 99, evil: "<script>", panelOpacity: 5, a11yKeyboard: true, a11yScreenReader: "yes", a11yHighContrast: true, a11yColorblind: false, blockStrangerDms: true, fontScale: 9 },
       profile: { nickname: "n".repeat(100), elo: 999999, avatarIndex: -3, stats: { games: -1, wins: 3 }, role: "developer", member: true },
       gameLib: Array.from({ length: 100 }, (_, i) => ({ id: "g" + i, pgn: i === 0 ? "x".repeat(30000) : "1. e4 e5", moves: 5, hack: 1 })),
       heat,
@@ -706,6 +719,7 @@ test("cloud snapshot whitelist strips unknown keys and clamps values", async () 
   assert.equal(d.settings.a11yScreenReader, undefined);
   assert.equal(d.settings.a11yHighContrast, true);
   assert.equal(d.settings.a11yColorblind, false);
+  assert.equal(d.settings.blockStrangerDms, true);
   assert.equal(d.settings.fontScale, 1.6);
   assert.equal(d.profile.elo, 4000);
   assert.equal(d.profile.nickname.length, 32);
@@ -1457,4 +1471,16 @@ test("delete account: password + username confirm, developer forbidden", async (
     { password: "secret123", confirmUsername: "devuser" }, dev.body.token);
   assert.equal(forbidden.status, 403);
   assert.equal(db._users.length, 1);
+});
+
+test("block stranger dms rejects non-friend sender", async () => {
+  const db = fakeDb();
+  const a = await call(db, "POST", "/api/auth/register", { username: "sender1", password: "secret123" });
+  const b = await call(db, "POST", "/api/auth/register", { username: "receiver1", password: "secret123" });
+  await call(db, "PUT", "/api/data", { data: { settings: { blockStrangerDms: true } }, version: 0 }, b.body.token);
+  const blocked = await call(db, "POST", "/api/dms/" + b.body.user.id, { body: "hi" }, a.body.token);
+  assert.equal(blocked.status, 403);
+  await call(db, "PUT", "/api/data", { data: { settings: { blockStrangerDms: false } }, version: 1 }, b.body.token);
+  const ok = await call(db, "POST", "/api/dms/" + b.body.user.id, { body: "hi" }, a.body.token);
+  assert.equal(ok.status, 200);
 });

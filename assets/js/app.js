@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.37.1";
+  window.__APP_VERSION = "1.37.2";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -1601,10 +1601,22 @@
   }
 
   function reportUser(targetId, name) {
-    var reason = window.prompt("举报 " + name + "，原因：");
-    if (!reason) { return; }
-    Cloud.api("/api/report", "POST", { targetId: targetId, reason: reason }).then(function (d) {
-      UI.toast(d.ok ? "举报已提交，开发者会处理" : (d.error || "举报失败"));
+    UI.openModal({
+      title: "举报用户",
+      body: '<p class="modal-text">举报 ' + esc(name) + '。举报将提交相关聊天记录，供人工与 AI 审核；请勿在举报中填写密码、恢复码等敏感信息。</p>' +
+        '<div class="field"><div class="field-label">举报原因</div>' +
+        '<textarea class="textarea" id="reportReason" maxlength="500" placeholder="说明发生了什么"></textarea></div>',
+      actions: [
+        { label: "取消", cls: "ghost" },
+        { label: "提交举报", cls: "primary", keepOpen: true, onClick: function () {
+          var reason = el("reportReason") ? el("reportReason").value.trim() : "";
+          if (!reason) { UI.toast("请填写举报原因"); return; }
+          Cloud.api("/api/report", "POST", { targetId: targetId, reason: reason }).then(function (d) {
+            UI.toast(d.ok ? "举报已提交，开发者会处理" : (d.error || "举报失败"));
+            if (d.ok) { UI.closeModal(); }
+          }).catch(function () { UI.toast("连不上服务器"); });
+        } }
+      ]
     });
   }
 
@@ -3039,7 +3051,9 @@
       '<label style="display:flex;gap:8px;align-items:center;padding:6px 0">' +
       '<input type="checkbox" id="setShowOnline" ' +
       (localStorage.getItem("ykx-chess.showOnline") === "0" ? "" : "checked") +
-      ' /> 显示我的在线状态</label></div></div>' +
+      ' /> 显示我的在线状态</label>' +
+      UI.toggleRow("setBlockStrangerDms", "屏蔽陌生人私信", "开启后只有好友可以给你发私信", s.blockStrangerDms) +
+      "</div></div>" +
       '<div class="panel"><div class="sec"><h3>外观</h3>' +
       '<label style="display:flex;gap:8px;align-items:center;padding:6px 0"><input type="checkbox" id="setAllowZoom" ' +
       (localStorage.getItem("ykx-chess.allowZoom") === "1" ? "checked" : "") +
@@ -3129,6 +3143,7 @@
     toggle("setSound", "soundEnabled", function () { beep(660, 90); });
     toggle("setFlip", "boardFlip");
     toggle("setHeat", "openingHeatEnabled");
+    toggle("setBlockStrangerDms", "blockStrangerDms");
 
     UI.qsa("[data-chip]", el("settingsBody")).forEach(function (chip) {
       chip.addEventListener("click", function () {
@@ -3216,11 +3231,19 @@
     if (!code) { return; }
     UI.openModal({
       title: "保存你的恢复码",
+      dismissible: false,
       body: '<p class="modal-text">这是你找回密码的唯一凭证，只显示这一次。账号不绑定邮箱或手机号，恢复码丢失将无法找回密码，请勿联系我们寻求找回。</p>' +
-        '<p style="font-size:20px;font-weight:700;letter-spacing:1px;text-align:center;margin:14px 0">' + esc(code) + "</p>",
+        '<p style="font-size:20px;font-weight:700;letter-spacing:1px;text-align:center;margin:14px 0">' + esc(code) + "</p>" +
+        '<div class="field"><div class="field-label">输入一遍恢复码，确认已保存</div>' +
+        '<input class="input" id="recoveryConfirmInput" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" /></div>',
       actions: [
         { label: "复制恢复码", cls: "ghost", keepOpen: true, onClick: function () { UI.copyText(code); } },
-        { label: "我已保存", cls: "primary" }
+        { label: "我已保存", cls: "primary", keepOpen: true, onClick: function () {
+          var typed = el("recoveryConfirmInput") ? el("recoveryConfirmInput").value : "";
+          var norm = function (v) { return String(v).toUpperCase().replace(/[^A-Z0-9]/g, ""); };
+          if (norm(typed) !== norm(code)) { UI.toast("输入的恢复码不正确，请核对后重试"); return; }
+          UI.closeModal();
+        } }
       ]
     });
   }
@@ -3399,30 +3422,35 @@
     }
     body.innerHTML =
       '<div class="panel">' +
-      '<div class="seg" style="margin-bottom:14px">' +
+      '<div class="seg" id="authTabs" style="margin-bottom:14px">' +
       '<button id="authTabLogin" class="active">登录</button>' +
       '<button id="authTabRegister">注册</button></div>' +
+      '<h3 id="authRecoverTitle" hidden style="margin:0 0 14px">重置密码</h3>' +
       '<div id="authMsg"></div>' +
       '<div class="field"><div class="field-label">用户名</div>' +
       '<input class="input" id="authUser" autocomplete="username" placeholder="2–16 个字符" /></div>' +
       '<div class="field" id="authNickField" hidden><div class="field-label">昵称（可选）</div>' +
       '<input class="input" id="authNick" placeholder="显示名" /></div>' +
-      '<div class="field"><div class="field-label">密码</div>' +
+      '<div class="field" id="authPassField"><div class="field-label">密码</div>' +
       '<input class="input" id="authPass" type="password" autocomplete="current-password" placeholder="至少 4 位" /></div>' +
       '<div class="field" id="authConfirmField" hidden><div class="field-label">确认密码</div>' +
       '<input class="input" id="authConfirm" type="password" autocomplete="new-password" /></div>' +
       '<div class="field" id="authInviteField" hidden><div class="field-label">邀请人 UID（可选）</div>' +
       '<input class="input" id="authInvite" inputmode="numeric" maxlength="6" placeholder="6 位 UID" /></div>' +
       '<div id="authTurnstileField" hidden><div id="authTurnstile"></div></div>' +
-      '<div id="authConsentField" hidden><label><input type="checkbox" id="authConsent" /> 同意' +
+      '<div id="authConsentField" hidden>' +
+      '<label style="display:block;padding:4px 0"><input type="checkbox" id="authConsent" /> 同意' +
       ' <a href="terms.html" target="_blank" rel="noopener">用户协议</a> 与' +
-      ' <a href="privacy.html" target="_blank" rel="noopener">隐私协议</a></label></div>' +
+      ' <a href="privacy.html" target="_blank" rel="noopener">隐私协议</a></label>' +
+      '<label style="display:block;padding:4px 0"><input type="checkbox" id="authAge" /> 我已年满 14 周岁（未达所在地独立同意年龄的，已取得监护人同意）</label>' +
+      '<label style="display:block;padding:4px 0"><input type="checkbox" id="authCrossBorder" /> 我单独同意：账号与对局等数据存储于中国大陆境外的 Cloudflare 服务器并经其全球网络处理</label></div>' +
       '<div class="field" id="authRecoveryField" hidden><div class="field-label">恢复码</div>' +
       '<input class="input" id="authRecovery" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" /></div>' +
       '<div class="field" id="authNewPassField" hidden><div class="field-label">新密码</div>' +
       '<input class="input" id="authNewPass" type="password" autocomplete="new-password" placeholder="至少 6 位" /></div>' +
       '<button class="btn primary block lg" id="authSubmit">登录</button>' +
-      '<p style="margin-top:10px;text-align:center"><button class="btn ghost" id="authForgot">忘记密码？用恢复码重置</button></p>' +
+      '<p style="margin-top:10px;text-align:center"><button class="btn ghost" id="authForgot">忘记密码？用恢复码重置</button>' +
+      '<button class="btn ghost" id="authBackLogin" hidden>返回登录</button></p>' +
       '<p class="dim" id="authNote" style="margin-top:10px">正在检测云端后端…</p>' +
       "</div>";
     hydrate();
@@ -3463,11 +3491,16 @@
       el("authRecoveryField").hidden = mode !== "recover";
       el("authNewPassField").hidden = mode !== "recover";
       el("authForgot").hidden = mode === "recover";
+      el("authTabs").hidden = mode === "recover";
+      el("authRecoverTitle").hidden = mode !== "recover";
+      el("authPassField").hidden = mode === "recover";
+      el("authBackLogin").hidden = mode !== "recover";
       if (mode === "register") { loadTurnstile(); }
       el("authSubmit").textContent = mode === "login" ? "登录" : mode === "recover" ? "重置密码" : "注册并登录";
       el("authMsg").innerHTML = "";
     }
     el("authForgot").addEventListener("click", function () { setMode("recover"); });
+    el("authBackLogin").addEventListener("click", function () { setMode("login"); });
     el("authTabLogin").addEventListener("click", function () { setMode("login"); });
     el("authTabRegister").addEventListener("click", function () { setMode("register"); });
     if (window.Cloud) {
@@ -3482,6 +3515,14 @@
     function submit() {
       if (mode === "register" && !el("authConsent").checked) {
         el("authMsg").innerHTML = '<div class="form-msg err">请先同意用户协议与隐私协议</div>';
+        return;
+      }
+      if (mode === "register" && !el("authAge").checked) {
+        el("authMsg").innerHTML = '<div class="form-msg err">请确认你已年满 14 周岁</div>';
+        return;
+      }
+      if (mode === "register" && !el("authCrossBorder").checked) {
+        el("authMsg").innerHTML = '<div class="form-msg err">请单独同意数据存储于境外 Cloudflare 服务器</div>';
         return;
       }
       var username = el("authUser").value;
