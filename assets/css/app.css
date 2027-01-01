@@ -1271,3 +1271,34 @@ html[data-theme="light"] .home-card { background: rgba(255,252,246,.9); }
 .maintenance-card h2 { margin: 0 0 10px; }
 .maintenance-msg { font-size: 16px; line-height: 1.6; margin: 0 0 8px; word-break: break-word; }
 .maintenance-sub { color: var(--dim, #6b7686); font-size: 13px; line-height: 1.6; margin: 0 0 20px; }
+
+/* 课程模式 */
+.course-progress { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; color: var(--dim); font-size: 13px; }
+.course-progress progress { flex: 1; height: 7px; accent-color: #73984b; }
+.course-path { display: grid; gap: 0; max-width: 760px; margin: 0 auto; }
+.course-node { display: flex; gap: 16px; position: relative; padding-bottom: 18px; }
+.course-node::before { content: ""; position: absolute; left: 21px; top: 46px; bottom: 0; width: 2px; background: var(--line); }
+.course-node:last-child::before { display: none; }
+.course-node-dot { flex: 0 0 auto; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; background: var(--panel); border: 2px solid var(--line); color: var(--dim); z-index: 1; }
+.course-node.is-current .course-node-dot { border-color: #73984b; color: #73984b; }
+.course-node.is-done .course-node-dot { background: #73984b; border-color: #73984b; color: #fff; }
+.course-node.is-locked { opacity: .55; }
+.course-node-card { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 13px; padding: 14px 16px; }
+.course-node-title { font-weight: 800; font-size: 16px; }
+.course-node-card p { margin: 5px 0 10px; }
+.course-node-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--dim); font-size: 13px; }
+.course-lesson { display: grid; gap: 18px; margin-top: 14px; }
+.course-lesson-main, .course-lesson-side { background: var(--panel); border: 1px solid var(--line); border-radius: 13px; padding: 18px; }
+.course-lesson-main h3, .course-lesson-side h4 { margin: 0 0 6px; }
+.course-board { max-width: 420px; margin: 14px auto; }
+.course-board .mini-board { width: 100%; border-radius: 10px; overflow: hidden; }
+.course-step-text { line-height: 1.8; min-height: 3.4em; }
+.course-step-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.course-puzzle-list { display: grid; gap: 8px; margin: 12px 0; }
+.course-puzzle { display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; border: 1px solid var(--line); background: transparent; color: var(--text); border-radius: 10px; padding: 11px 13px; cursor: pointer; font: inherit; }
+.course-puzzle small { color: var(--dim); }
+.course-puzzle.is-solved { background: rgba(115,152,75,.15); border-color: #73984b; }
+.course-done-note { color: #73984b; font-weight: 700; }
+@media (min-width: 900px) {
+  .course-lesson { grid-template-columns: minmax(0, 1.4fr) minmax(280px, .8fr); align-items: start; }
+}

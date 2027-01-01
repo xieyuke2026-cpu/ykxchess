@@ -200,7 +200,8 @@
     users: [],
     currentUser: null,
     gameLib: [],
-    heat: {}
+    heat: {},
+    course: { completed: [], solved: {} }
   };
 
   // v1.27 深色改版：老用户切深色一次（新标记键，云端快照覆盖后也要生效）
@@ -229,6 +230,28 @@
     state.currentUser = data.currentUser || null;
     state.gameLib = Array.isArray(data.gameLib) ? data.gameLib : [];
     state.heat = data.heat && typeof data.heat === "object" ? data.heat : {};
+    state.course = sanitizeCourse(data.course);
+  }
+
+  function sanitizeCourse(course) {
+    var out = { completed: [], solved: {} };
+    if (!course || typeof course !== "object") { return out; }
+    if (Array.isArray(course.completed)) {
+      course.completed.forEach(function (id) {
+        if (typeof id === "string" && out.completed.indexOf(id) < 0) { out.completed.push(id); }
+      });
+    }
+    if (course.solved && typeof course.solved === "object") {
+      Object.keys(course.solved).forEach(function (id) {
+        if (!Array.isArray(course.solved[id])) { return; }
+        out.solved[id] = [];
+        course.solved[id].forEach(function (idx) {
+          var n = Math.floor(Number(idx));
+          if (isFinite(n) && n >= 0 && out.solved[id].indexOf(n) < 0) { out.solved[id].push(n); }
+        });
+      });
+    }
+    return out;
   }
 
   var persistHook = null;
@@ -240,7 +263,8 @@
         users: state.users,
         currentUser: state.currentUser,
         gameLib: state.gameLib.slice(0, 60),
-        heat: state.heat
+        heat: state.heat,
+        course: state.course
       }));
     } catch (e) { /* 配额或隐私模式：忽略，仅内存生效 */ }
     if (persistHook) { persistHook(); }
@@ -389,6 +413,7 @@
     state.currentUser = null;
     state.gameLib = [];
     state.heat = {};
+    state.course = { completed: [], solved: {} };
     persist();
   }
 
@@ -400,7 +425,8 @@
       }),
       currentUser: state.currentUser,
       gameLib: state.gameLib,
-      heat: state.heat
+      heat: state.heat,
+      course: state.course
     }, null, 2);
   }
 
@@ -411,6 +437,7 @@
     if (data.settings) { state.settings = sanitizeSettings(Object.assign({}, DEFAULT_SETTINGS, data.settings)); }
     if (Array.isArray(data.gameLib)) { state.gameLib = sanitizeGameLib(data.gameLib); }
     if (data.heat && typeof data.heat === "object") { state.heat = data.heat; }
+    if (data.course) { state.course = sanitizeCourse(data.course); }
     persist();
     applyTheme();
     return { ok: true };
@@ -430,7 +457,8 @@
         stats: u.stats
       } : null,
       gameLib: state.gameLib.slice(0, 60),
-      heat: state.heat
+      heat: state.heat,
+      course: state.course
     };
   }
 
@@ -468,6 +496,18 @@
     if (data.heat && typeof data.heat === "object") {
       Object.keys(data.heat).forEach(function (k) {
         state.heat[k] = Math.max(state.heat[k] || 0, data.heat[k] || 0);
+      });
+    }
+    if (data.course) {
+      var remoteCourse = sanitizeCourse(data.course);
+      remoteCourse.completed.forEach(function (id) {
+        if (state.course.completed.indexOf(id) < 0) { state.course.completed.push(id); }
+      });
+      Object.keys(remoteCourse.solved).forEach(function (id) {
+        if (!state.course.solved[id]) { state.course.solved[id] = []; }
+        remoteCourse.solved[id].forEach(function (idx) {
+          if (state.course.solved[id].indexOf(idx) < 0) { state.course.solved[id].push(idx); }
+        });
       });
     }
     persist();
@@ -516,6 +556,22 @@
     get users() { return state.users; },
     get gameLib() { return state.gameLib; },
     get heat() { return state.heat; },
+    get course() { return state.course; },
+    markCoursePuzzle: function (lessonId, puzzleIdx, lessonPuzzleIdxs) {
+      if (!state.course.solved[lessonId]) { state.course.solved[lessonId] = []; }
+      if (state.course.solved[lessonId].indexOf(puzzleIdx) < 0) {
+        state.course.solved[lessonId].push(puzzleIdx);
+      }
+      var allDone = Array.isArray(lessonPuzzleIdxs) && lessonPuzzleIdxs.length > 0 &&
+        lessonPuzzleIdxs.every(function (idx) {
+          return state.course.solved[lessonId].indexOf(idx) >= 0;
+        });
+      if (allDone && state.course.completed.indexOf(lessonId) < 0) {
+        state.course.completed.push(lessonId);
+      }
+      persist();
+      return allDone;
+    },
     themeById: themeById,
     pieceSetLabel: function (id) {
       for (var i = 0; i < PIECE_SETS.length; i++) { if (PIECE_SETS[i].id === id) { return PIECE_SETS[i].label; } }

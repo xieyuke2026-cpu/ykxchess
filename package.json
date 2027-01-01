@@ -1,10 +1,10 @@
 {
   "name": "ykx-chess",
-  "version": "1.32.4",
-  "description": "Browser chess app with a hand-written engine and optional Cloudflare backend: play vs AI, endgame training, game review, FEN/PGN, cloud accounts.",
+  "version": "1.33.0",
+  "description": "Browser chess app, vibe-coded by a middle schooler: play vs AI with a self-trained NNUE evaluation, beginner course, puzzles, online games and cloud accounts.",
   "license": "MIT",
   "author": "y=kx",
-  "homepage": "https://xieyuke2026-cpu.github.io/ykxchess/",
+  "homepage": "https://ykxchess.com/",
   "repository": {
     "type": "git",
     "url": "https://github.com/xieyuke2026-cpu/ykxchess.git"
@@ -22,6 +22,6 @@
     "build": "node tools/build.mjs",
     "check": "node tools/check.mjs && node tools/build.mjs --check",
     "start": "node tools/serve.mjs",
-    "test": "node --test tests/engine.test.mjs tests/api.test.mjs tests/sqlite.test.mjs"
+    "test": "node --test tests/engine.test.mjs tests/api.test.mjs tests/sqlite.test.mjs tests/puzzles.test.mjs"
   }
 }

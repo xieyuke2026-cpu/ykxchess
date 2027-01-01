@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.32.4";
+  window.__APP_VERSION = "1.33.0";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -30,6 +30,7 @@
     { id: "announcements", label: "公告", ico: "bell" },
     { id: "activities", label: "活动", ico: "medal" },
     { id: "friends", label: "好友", ico: "users" },
+    { id: "course", label: "课程", ico: "list-ordered" },
     { id: "puzzle", label: "谜题题库", ico: "puzzle" },
     { id: "endgame", label: "残局训练", ico: "target" },
     { id: "aiinfo", label: "AI 算法说明", ico: "brain" },
@@ -261,6 +262,10 @@
           localStorage.setItem("ykx-chess.puzzleSolved", JSON.stringify(solved));
         }
       } catch (e) { /* ignore */ }
+      if (g.course) {
+        var lessonDone = Store.markCoursePuzzle(g.course.lessonId, g.puzzleIdx, g.course.puzzleIdxs);
+        if (lessonDone) { UI.toast("本节通关，下一节已解锁！"); }
+      }
     }
     if (g.mode === "online") {
       g.result = result;
@@ -289,7 +294,7 @@
     g.targets = [];
     stopClock();
     beep(result === "1/2-1/2" ? 440 : 660, 160);
-    if (!g.saved && g.records.length > 0) {
+    if (!g.saved && g.records.length > 0 && g.puzzleIdx === undefined) {
       g.saved = true;
       var pgn = buildPgnText(g);
       Store.addGame({
@@ -309,6 +314,12 @@
       }
     }
     renderGame();
+    if (g.course && result === "1-0") {
+      var courseGameId = g.id;
+      setTimeout(function () {
+        if (S.game && S.game.id === courseGameId && S.route === "game") { go("course"); }
+      }, 1800);
+    }
   }
 
   function buildPgnText(g) {
@@ -331,6 +342,17 @@
   function applyRecord(move, fromAi, aiInfo) {
     var g = S.game;
     if (!g || g.result) { return; }
+    if (!fromAi && g.puzzleSolution) {
+      var expected = g.puzzleSolution[g.records.length];
+      var uci = coordOf(move) + (move.mv.promote ? String(move.mv.promote).toLowerCase() : "");
+      if (expected && uci !== expected) {
+        g.selected = null;
+        g.targets = [];
+        UI.toast("这步不对，再想想");
+        renderBoardOnly();
+        return;
+      }
+    }
     var st = currentState(g);
     var san = E.sanForMove(st.board, move, true);
     var next = E.applyMove(st, move);
@@ -356,6 +378,10 @@
       finishGame(status.result, status.reason);
       return;
     }
+    if (g.puzzleSolution && g.records.length >= g.puzzleSolution.length) {
+      finishGame("1-0", "谜题完成");
+      return;
+    }
     renderGame();
     if (!fromAi) { maybeAiMove(); }
   }
@@ -365,6 +391,24 @@
     if (!g || g.result || g.mode === "pvp" || g.mode === "online" || g.aiBusy) { return; }
     var st = currentState(g);
     if (st.turn === g.playerSide) { return; }
+    if (g.puzzleSolution) {
+      var replyUci = g.puzzleSolution[g.records.length];
+      if (!replyUci) { return; }
+      g.aiBusy = true;
+      renderBoardOnly();
+      var puzzleGameId = g.id;
+      setTimeout(function () {
+        if (!S.game || S.game.id !== puzzleGameId || S.game.result) { return; }
+        S.game.aiBusy = false;
+        var cur = currentState(S.game);
+        var reply = E.legalMoves(cur).filter(function (m) {
+          return coordOf(m) + (m.mv.promote ? String(m.mv.promote).toLowerCase() : "") === replyUci;
+        })[0] || null;
+        if (reply) { applyRecord(reply, true); }
+        else { renderGame(); }
+      }, 550);
+      return;
+    }
     g.aiBusy = true;
     applyEvalMode(g.evalEngine);
     var gameId = g.id;
@@ -519,6 +563,7 @@
     if (route === "game") { renderGame(); }
     if (route === "endgame") { renderEndgame(); }
     if (route === "puzzle") { renderPuzzles(); }
+    if (route === "course") { renderCourse(); }
     if (route === "friends") { renderFriends(); }
     if (route === "announcements") { renderAnnouncements(); }
     if (route === "activities") { renderActivities(); }
@@ -620,6 +665,7 @@
     var times = [10, 5, 3, 0];
     var timeLabel = function (t) { return t === 0 ? "不限时" : t + " 分钟"; };
     var cards = [
+      { route: "course", ico: "list-ordered", title: "入门课程", tag: "10 节", desc: "一节一节学，刷题通关解锁下一节。" },
       { route: "game", mode: "pvp", ico: "users", title: "双人对战", tag: "同屏", desc: "两个人轮流在同一块棋盘上走子。" },
       { route: "endgame", ico: "target", title: "残局训练", tag: "KQK / KRK / KBBK", desc: "经典基础残局，引擎最优应招。" },
       { route: "aitest", ico: "flask-conical", title: "AI 测试台", tag: "perft / FEN", desc: "装载局面、跑搜索、做引擎自测。" },
@@ -639,7 +685,7 @@
       '<button class="btn home-wide-btn" data-route="friends">' + icon("users") + " 和朋友下棋</button></div>" +
       '<button class="home-card board-card" data-route="puzzle">' + miniBoard(daily ? daily.fen : INITIAL_FEN) +
       '<span class="home-card-foot"><span class="home-card-name">今日谜题</span>' +
-      '<span class="home-card-sub">白方一步将杀 · 🔥 连胜 ' + (streak.streak || 0) + " 天</span>" +
+      '<span class="home-card-sub">' + puzzleGoalText(daily) + ' · 🔥 连胜 ' + (streak.streak || 0) + " 天</span>" +
       '<span class="btn home-card-btn">解决谜题</span></span></button>' +
       '<button class="home-card board-card" id="nnueCard">' + miniBoard(INITIAL_FEN) +
       '<span class="home-card-foot"><span class="home-card-name">NNUE 挑战</span>' +
@@ -783,6 +829,7 @@
   function restartGame() {
     var g = S.game;
     if (!g) { go("setup"); return; }
+    if (g.puzzleIdx !== undefined) { startPuzzle(g.puzzleIdx, g.course); return; }
     var start = function () {
       newGame({
         mode: g.mode,
@@ -875,13 +922,14 @@
       '<span class="game-head-summary">' + esc(summary) + "</span>" +
       '<span class="game-head-actions">' +
       (g.puzzle
-        ? '<button class="btn ghost" id="headPuzzleBtn">' + icon("arrow-left") + "<span>返回题库</span></button>"
+        ? '<button class="btn ghost" id="headPuzzleBtn">' + icon("arrow-left") + "<span>" +
+          (g.course ? "返回课程" : "返回题库") + "</span></button>"
         : '<button class="btn ghost" id="headSetupBtn">' + icon("sliders-horizontal") + "<span>重新设置</span></button>") +
       '<button class="btn ghost" id="headRestartBtn">' + icon("refresh-cw") + "<span>再来一局</span></button>" +
       "</span>";
     var puzzleBtn = el("headPuzzleBtn");
     if (puzzleBtn) {
-      puzzleBtn.addEventListener("click", function () { go("puzzle"); });
+      puzzleBtn.addEventListener("click", function () { go(g.course ? "course" : "puzzle"); });
     }
     var setupBtn = el("headSetupBtn");
     if (setupBtn) setupBtn.addEventListener("click", function () {
@@ -1854,7 +1902,7 @@
     }).catch(function () {});
   }
 
-  var PUZZLES = [{"fen":"6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/Q3K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/1R2K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/1Q2K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/2R1K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/2Q1K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/3RK3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/3QK3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/K3R3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/K3Q3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/4K2Q w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/R3K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/Q3K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/1R2K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/1Q2K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/2R1K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/2Q1K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/3RK3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/3QK3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/K3R3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/K3Q3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/4KR2 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/4KQ2 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/2R1K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/2Q1K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/3RK3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/3QK3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/K3R3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/K3Q3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4KR2 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4KQ2 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4K1R1 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4K1Q1 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4K2R w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4K2Q w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/Q3K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/3RK3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/3QK3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/K3R3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/K3Q3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4KR2 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4KQ2 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4K1R1 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4K1Q1 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4K2R w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4K2Q w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 0 1","title":"学者将杀","hint":"后吃 f7","level":1},{"fen":"7k/5Qpp/8/8/8/8/8/6K1 w - - 0 1","title":"后闷杀","hint":"后到 g7","level":2},{"fen":"6k1/5ppp/8/8/8/8/8/3Q2K1 w - - 0 1","title":"后底线","hint":"后到 d8","level":1}];
+  var PUZZLES = [{"fen":"6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/Q3K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/1R2K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/1Q2K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/2R1K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/2Q1K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/3RK3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/3QK3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/K3R3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/K3Q3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"6k1/5ppp/8/8/8/8/8/4K2Q w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/R3K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/Q3K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/1R2K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/1Q2K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/2R1K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/2Q1K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/3RK3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/3QK3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/K3R3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/K3Q3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/4KR2 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"7k/6pp/8/8/8/8/8/4KQ2 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/2R1K3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/2Q1K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/3RK3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/3QK3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/K3R3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/K3Q3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4KR2 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4KQ2 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4K1R1 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4K1Q1 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4K2R w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"k7/pp6/8/8/8/8/8/4K2Q w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/Q3K3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/3RK3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/3QK3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/K3R3 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/K3Q3 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4KR2 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4KQ2 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4K1R1 w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4K1Q1 w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4K2R w - - 0 1","title":"底线车杀","hint":"R 到第八横线","level":1},{"fen":"1k6/ppp5/8/8/8/8/8/4K2Q w - - 0 1","title":"底线后杀","hint":"Q 到第八横线","level":1},{"fen":"r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 0 1","title":"学者将杀","hint":"后吃 f7","level":1},{"fen":"7k/5Qpp/8/8/8/8/8/6K1 w - - 0 1","title":"后闷杀","hint":"后到 g7","level":2},{"fen":"6k1/5ppp/8/8/8/8/8/3Q2K1 w - - 0 1","title":"后底线","hint":"后到 d8","level":1},{"fen":"5k2/3Rppp1/6p1/5rN1/8/8/8/K7 w - - 0 1","title":"车将杀","hint":"车到底线将军, 黑王被自己的兵堵住","level":1,"goal":"mate1","solution":["d7d8"]},{"fen":"5k2/4ppp1/8/2K1n3/7R/3P4/8/8 w - - 0 1","title":"车将杀","hint":"车到底线将军, 黑王被自己的兵堵住","level":1,"goal":"mate1","solution":["h4h8"]},{"fen":"8/1n3Kpk/8/4P3/8/1R6/1P6/8 w - - 0 1","title":"车将杀","hint":"车沿横线或竖线将军, 逃格已被封住","level":1,"goal":"mate1","solution":["b3h3"]},{"fen":"6b1/5r1k/5P2/5K2/8/1B6/3R4/8 w - - 0 1","title":"车将杀","hint":"车沿横线或竖线将军, 逃格已被封住","level":1,"goal":"mate1","solution":["d2h2"]},{"fen":"7k/5K2/7p/8/2p2P2/8/7R/8 w - - 0 1","title":"车将杀","hint":"车沿横线或竖线将军, 逃格已被封住","level":1,"goal":"mate1","solution":["h2h6"]},{"fen":"2R5/1k6/ppp1Q3/1b6/8/5K2/8/8 w - - 0 1","title":"后将杀","hint":"后将军的同时封住黑王所有逃格","level":1,"goal":"mate1","solution":["e6d7"]},{"fen":"4k1n1/4pp2/3p4/8/6Q1/8/6PK/8 w - - 0 1","title":"后将杀","hint":"后将军的同时封住黑王所有逃格","level":1,"goal":"mate1","solution":["g4c8"]},{"fen":"2k5/1ppp3p/8/1n6/8/5Q2/2P3K1/8 w - - 0 1","title":"后将杀","hint":"后将军的同时封住黑王所有逃格","level":1,"goal":"mate1","solution":["f3f8"]},{"fen":"5R2/5rpk/6p1/3Q4/8/4K3/8/8 w - - 0 1","title":"后将杀","hint":"后将军的同时封住黑王所有逃格","level":1,"goal":"mate1","solution":["d5h1"]},{"fen":"5K1k/6p1/8/4r3/6Q1/8/3P4/8 w - - 0 1","title":"后将杀","hint":"后近身将军, 看谁在保护它","level":1,"goal":"mate1","solution":["g4g7"]},{"fen":"8/4pK1k/4P3/6pp/8/8/4Q3/8 w - - 0 1","title":"后将杀","hint":"后将军的同时封住黑王所有逃格","level":1,"goal":"mate1","solution":["e2h5"]},{"fen":"8/2B3pp/4Kpkp/5ppp/2n1P3/8/8/8 w - - 0 1","title":"兵将杀","hint":"兵斜吃将军, 黑王退路已被封死","level":2,"goal":"mate1","solution":["e4f5"]},{"fen":"8/4ppp1/2K1pkp1/4ppn1/5P2/8/3B4/8 w - - 0 1","title":"兵将杀","hint":"兵斜吃将军, 黑王退路已被封死","level":2,"goal":"mate1","solution":["f4g5"]},{"fen":"8/2pp4/3kpK2/2ppn3/1N3P2/2p5/8/8 w - - 0 1","title":"兵将杀","hint":"兵斜吃将军, 黑王退路已被封死","level":2,"goal":"mate1","solution":["f4e5"]},{"fen":"kr6/1p6/pK2N3/2P5/1p6/8/8/8 w - - 0 1","title":"马将杀","hint":"马跳到能将军的位置, 黑王无处可逃","level":2,"goal":"mate1","solution":["e6c7"]},{"fen":"3N1kn1/4p1p1/1p6/7B/8/8/8/3K4 w - - 0 1","title":"马将杀","hint":"马跳到能将军的位置, 黑王无处可逃","level":2,"goal":"mate1","solution":["d8e6"]},{"fen":"n2N4/kn6/pp6/8/8/8/1KB5/8 w - - 0 1","title":"马将杀","hint":"马跳到能将军的位置, 黑王无处可逃","level":2,"goal":"mate1","solution":["d8c6"]},{"fen":"4K1kq/5ppp/5B2/5N2/8/2p5/8/8 w - - 0 1","title":"马将杀","hint":"马跳到能将军的位置, 黑王无处可逃","level":2,"goal":"mate1","solution":["f5e7"]},{"fen":"kn6/pp6/N7/3P4/8/K7/8/8 w - - 0 1","title":"闷杀","hint":"闷杀: 黑王四周全是自己的子","level":2,"goal":"mate1","solution":["a6c7"]},{"fen":"6nk/6pp/P7/6N1/8/7K/8/8 w - - 0 1","title":"闷杀","hint":"闷杀: 黑王四周全是自己的子","level":2,"goal":"mate1","solution":["g5f7"]},{"fen":"2k5/P1pp4/8/5n2/P7/8/4P3/6K1 w - - 0 1","title":"升变将杀","hint":"兵到底线升变, 一步将杀","level":2,"goal":"mate1","solution":["a7a8q"]},{"fen":"3k4/2pp1P2/1b6/8/3R4/5K2/8/8 w - - 0 1","title":"升变将杀","hint":"升变将军, 黑王无路可逃","level":2,"goal":"mate1","solution":["f7f8q"]},{"fen":"k7/ppK5/4p3/r2B4/8/2P5/8/8 w - - 0 1","title":"象将杀","hint":"象吃子将军, 黑王退路已封死","level":2,"goal":"mate1","solution":["d5b7"]},{"fen":"5n1k/5Kpp/8/8/8/2B1p3/7N/8 w - - 0 1","title":"象将杀","hint":"象吃子将军, 黑王退路已封死","level":2,"goal":"mate1","solution":["c3g7"]},{"fen":"5K1k/7p/5bp1/8/5N1B/8/5P2/8 w - - 0 1","title":"象将杀","hint":"象吃子将军, 黑王退路已封死","level":2,"goal":"mate1","solution":["h4f6"]},{"fen":"kb6/p7/3N4/8/2B5/8/8/4K3 w - - 0 1","title":"象将杀","hint":"象走斜线将军, 注意黑王的逃格谁在控制","level":2,"goal":"mate1","solution":["c4d5"]},{"fen":"4n2k/5Pp1/3Q3p/8/2p5/2K5/8/8 w - - 0 1","title":"两步将杀","hint":"先用兵将军逼黑方应招, 再一步将杀","level":2,"goal":"mate2","solution":["f7e8q","h8h7","d6g6"]},{"fen":"r2k4/2pp4/2P5/8/8/7R/3R2K1/8 w - - 0 1","title":"两步将杀","hint":"先用车将军逼黑方应招, 再一步将杀","level":2,"goal":"mate2","solution":["d2d7","d8c8","h3h8"]},{"fen":"1kn5/pp1R4/8/6p1/8/1R6/8/2K5 w - - 0 1","title":"两步将杀","hint":"先用车将军逼黑方应招, 再一步将杀","level":2,"goal":"mate2","solution":["d7b7","b8a8","b7b8"]},{"fen":"1k6/ppp5/8/3r4/4R3/2B2P2/5K2/8 w - - 0 1","title":"两步将杀","hint":"先用车将军逼黑方应招, 再一步将杀","level":2,"goal":"mate2","solution":["e4e8","d5d8","e8d8"]},{"fen":"B4k2/1Q2ppp1/8/3P4/2q5/6K1/3P4/8 w - - 0 1","title":"两步将杀","hint":"先用后将军逼黑方应招, 再一步将杀","level":2,"goal":"mate2","solution":["b7b8","c4c8","b8c8"]},{"fen":"6k1/3P2pp/5p1q/8/8/3KR2P/8/8 w - - 0 1","title":"两步将杀","hint":"先用兵将军逼黑方应招, 再一步将杀","level":2,"goal":"mate2","solution":["d7d8q","g8f7","d8e8"]},{"fen":"5k2/3rppp1/8/8/8/1R6/6BK/8 w - - 0 1","title":"两步将杀","hint":"先用车将军逼黑方应招, 再一步将杀","level":2,"goal":"mate2","solution":["b3b8","d7d8","b8d8"]},{"fen":"8/7k/5Kp1/8/P6r/8/3R3R/8 w - - 0 1","title":"两步将杀","hint":"先用车将军逼黑方应招, 再一步将杀","level":2,"goal":"mate2","solution":["h2h4","h7g8","d2d8"]},{"fen":"7k/5K1p/4n1p1/8/2p5/3P4/3Q2N1/8 w - - 0 1","title":"两步将杀","hint":"先用后将军逼黑方应招, 再一步将杀","level":2,"goal":"mate2","solution":["d2c3","e6g7","c3g7"]},{"fen":"8/6nk/4Q1pp/8/6Nn/6p1/8/7K w - - 0 1","title":"两步将杀","hint":"先用马将军逼黑方应招, 再一步将杀","level":2,"goal":"mate2","solution":["g4f6","h7h8","e6g8"]},{"fen":"k7/p2K4/1p4P1/r7/Q7/8/8/8 w - - 0 1","title":"两步将杀","hint":"先用后将军逼黑方应招, 再一步将杀","level":2,"goal":"mate2","solution":["a4c6","a8b8","c6c8"]},{"fen":"1k1K4/rpp1Q3/p7/8/1N6/8/8/8 w - - 0 1","title":"两步将杀","hint":"先用后将军逼黑方应招, 再一步将杀","level":2,"goal":"mate2","solution":["e7c7","b8a8","c7c8"]},{"fen":"k7/pp1R4/3Rn3/8/3P4/7K/8/8 w - - 0 1","title":"两步将杀","hint":"先弃子将军逼黑方应招, 再一步将杀","level":3,"goal":"mate2","solution":["d7d8","e6d8","d6d8"]},{"fen":"k7/ppK5/8/2R5/8/R7/8/8 w - - 0 1","title":"两步将杀","hint":"先弃子将军逼黑方应招, 再一步将杀","level":3,"goal":"mate2","solution":["a3a7","a8a7","c5a5"]},{"fen":"k7/1p6/p7/3r4/1R2Q3/8/5K2/8 w - - 0 1","title":"两步将杀","hint":"第一步先吃子或封路, 黑方怎么应都难逃将杀","level":3,"goal":"mate2","solution":["e4d5","a8b8","d5b7"]},{"fen":"6k1/6p1/1N3pKP/8/8/3B4/8/8 w - - 0 1","title":"两步将杀","hint":"第一步先吃子或封路, 黑方怎么应都难逃将杀","level":3,"goal":"mate2","solution":["h6g7","f6f5","d3c4"]},{"fen":"7k/8/3Q2pp/2P5/6b1/6B1/8/6K1 w - - 0 1","title":"两步将杀","hint":"第一步先吃子或封路, 黑方怎么应都难逃将杀","level":3,"goal":"mate2","solution":["d6g6","h6h5","g3e5"]},{"fen":"k7/2K5/pp6/pP3R2/8/8/2P5/8 w - - 0 1","title":"两步将杀","hint":"第一步先吃子或封路, 黑方怎么应都难逃将杀","level":3,"goal":"mate2","solution":["c7b6","a8b8","f5f8"]},{"fen":"8/qpkp4/1n1R1p2/P2P4/8/3p3K/8/8 w - - 0 1","title":"兵叉","hint":"兵上前同时攻击黑王和大子","level":2,"goal":"tactic","solution":["a5b6","c7d6","b6a7"]},{"fen":"8/3Nk1q1/5p2/Pp1pP3/1Nb5/8/8/1K6 w - - 0 1","title":"兵叉","hint":"兵上前同时攻击黑王和大子","level":2,"goal":"tactic","solution":["e5f6","e7d7","f6g7"]},{"fen":"r1k5/1b6/P7/pR6/P1p5/K2pp3/8/8 w - - 0 1","title":"兵叉","hint":"兵上前同时攻击黑王和大子","level":2,"goal":"tactic","solution":["a6b7","c8b8","b7a8q"]},{"fen":"8/6pq/1p4k1/3B4/1p6/4K3/5P2/8 w - - 0 1","title":"串击","hint":"沿一条线将军, 黑王躲开后吃掉后面的大子","level":2,"goal":"tactic","solution":["d5e4","g6f7","e4h7"]},{"fen":"7Q/8/3k4/4p3/3P4/q5p1/4P3/6K1 w - - 0 1","title":"串击","hint":"沿一条线将军, 黑王躲开后吃掉后面的大子","level":2,"goal":"tactic","solution":["h8f8","d6c7","f8a3"]},{"fen":"8/6q1/8/2B2p1p/p5k1/8/3P4/1KR5 w - - 0 1","title":"串击","hint":"沿一条线将军, 黑王躲开后吃掉后面的大子","level":2,"goal":"tactic","solution":["c1g1","g4f4","g1g7"]},{"fen":"8/8/R2p4/3k2q1/8/pP2p2P/8/1K6 w - - 0 1","title":"串击","hint":"沿一条线将军, 黑王躲开后吃掉后面的大子","level":2,"goal":"tactic","solution":["a6a5","d5c6","a5g5"]},{"fen":"8/6R1/8/4p3/2p4k/K1p1P3/8/7q w - - 0 1","title":"串击","hint":"沿一条线将军, 黑王躲开后吃掉后面的大子","level":2,"goal":"tactic","solution":["g7h7","h4g5","h7h1"]},{"fen":"3Q4/3p4/r2p2N1/7P/6k1/2p5/8/4r1BK w - - 0 1","title":"后叉","hint":"后将军的同时攻击另一个大子","level":2,"goal":"tactic","solution":["d8h4","g4f5","h4e1"]},{"fen":"2r5/8/1p6/8/1p2k2r/7p/Q6P/K7 w - - 0 1","title":"后叉","hint":"后将军的同时攻击另一个大子","level":2,"goal":"tactic","solution":["a2e6","e4d4","e6c8"]},{"fen":"8/1r5p/4k1p1/p1P5/2P4Q/8/7K/8 w - - 0 1","title":"后叉","hint":"后将军的同时攻击另一个大子","level":2,"goal":"tactic","solution":["h4e4","e6d7","e4b7"]},{"fen":"6k1/5N2/3p2pp/P3p2p/5Bq1/8/8/1K6 w - - 0 1","title":"马叉","hint":"马跳到同时攻击黑王和大子的位置","level":2,"goal":"tactic","solution":["f7h6","g8f8","h6g4"]},{"fen":"4N3/p5p1/p3k2p/2P4q/8/1K4p1/8/8 w - - 0 1","title":"马叉","hint":"马跳到同时攻击黑王和大子的位置","level":2,"goal":"tactic","solution":["e8g7","e6d7","g7h5"]},{"fen":"8/p7/4k2p/2p5/N2Bp3/3qp2K/P7/8 w - - 0 1","title":"马叉","hint":"马跳到同时攻击黑王和大子的位置","level":2,"goal":"tactic","solution":["a4c5","e6e7","c5d3"]},{"fen":"3N4/1p6/8/q1k2p2/1p4p1/1p6/4KP2/8 w - - 0 1","title":"马叉","hint":"马跳到同时攻击黑王和大子的位置","level":2,"goal":"tactic","solution":["d8b7","c5b6","b7a5"]},{"fen":"6k1/p7/2N2p2/1p1q4/6P1/3p4/2PK2R1/8 w - - 0 1","title":"马叉","hint":"马跳到同时攻击黑王和大子的位置","level":2,"goal":"tactic","solution":["c6e7","g8f8","e7d5"]},{"fen":"8/k7/1r1N1R1p/1p6/8/1P5K/8/8 w - - 0 1","title":"赢车","hint":"先将军、闪击或牵制, 再吃车","level":3,"goal":"tactic","solution":["d6c8","a7a8","c8b6"]},{"fen":"3R1Nr1/2p5/4p3/Pp2k3/8/BK1p4/8/8 w - - 0 1","title":"赢车","hint":"先将军、闪击或牵制, 再吃车","level":3,"goal":"tactic","solution":["f8d7","e5d5","d8g8"]},{"fen":"8/1p2r1p1/1k6/4N3/p3R1P1/N1p5/8/3K4 w - - 0 1","title":"赢车","hint":"先将军、闪击或牵制, 再吃车","level":3,"goal":"tactic","solution":["e5c4","b6a7","e4e7"]},{"fen":"8/2k1p3/1r2Q3/7p/3np2p/4N3/6P1/6K1 w - - 0 1","title":"赢车","hint":"先将军、闪击或牵制, 再吃车","level":3,"goal":"tactic","solution":["e3d5","c7b8","e6b6"]},{"fen":"8/3p3p/8/3k4/8/P2p1pq1/1P4N1/2K3R1 w - - 0 1","title":"赢后","hint":"先将军、闪击或牵制, 再吃后","level":3,"goal":"tactic","solution":["g2e3","d5c6","g1g3"]},{"fen":"2RB2q1/4Rn1p/7p/8/1P3k2/8/8/7K w - - 0 1","title":"赢后","hint":"先将军、闪击或牵制, 再吃后","level":3,"goal":"tactic","solution":["d8c7","f7d6","c8g8"]},{"fen":"8/5qB1/1p2N3/2PB1k1p/8/8/2K4P/8 w - - 0 1","title":"赢后","hint":"先将军、闪击或牵制, 再吃后","level":3,"goal":"tactic","solution":["e6d4","f5g6","d5f7"]},{"fen":"4q2Q/5k1p/8/1N2P3/4p3/8/8/7K w - - 0 1","title":"赢后","hint":"先将军、闪击或牵制, 再吃后","level":3,"goal":"tactic","solution":["b5d6","f7e6","h8e8"]}];
   function puzzleStreakState() {
     var st = { last: null, streak: 0, best: 0 };
     try { st = JSON.parse(localStorage.getItem("ykx-chess.puzzleStreak") || "null") || st; } catch (e) { }
@@ -1879,12 +1927,23 @@
     var seed = d.getFullYear() * 372 + (d.getMonth() + 1) * 31 + d.getDate();
     return PUZZLES[seed % PUZZLES.length];
   }
-  function startPuzzle(idx) {
+  function puzzleGoalText(p) {
+    if (!p) { return "白方一步将杀"; }
+    if (p.goal === "mate2") { return "白方两步将杀"; }
+    if (p.goal === "tactic") { return "白方赢子"; }
+    return "白方一步将杀";
+  }
+  function startPuzzle(idx, courseCtx) {
     var p = idx !== undefined ? PUZZLES[idx] : dailyPuzzle();
     newGame({ mode: "pve", fen: p.fen, side: "white", difficulty: 4, timeMinutes: 0 });
-    if (S.game) { S.game.puzzle = p.title; S.game.puzzleIdx = PUZZLES.indexOf(p); }
+    if (S.game) {
+      S.game.puzzle = p.title;
+      S.game.puzzleIdx = PUZZLES.indexOf(p);
+      if (p.solution && p.solution.length) { S.game.puzzleSolution = p.solution.slice(); }
+      if (courseCtx) { S.game.course = courseCtx; }
+    }
     go("game");
-    UI.toast("谜题：" + p.title + "，白方一步将杀（提示：" + p.hint + "）");
+    UI.toast("谜题：" + p.title + "，" + puzzleGoalText(p) + "（提示：" + p.hint + "）");
   }
 
   function renderPuzzles() {
@@ -1905,7 +1964,7 @@
     var filter = "all";
     box.innerHTML =
       '<div class="puzzle-overview"><div><div class="puzzle-eyebrow">今日谜题</div>' +
-      '<h3>' + esc(daily.title) + '</h3><p class="dim">白方一步将杀</p></div>' +
+      '<h3>' + esc(daily.title) + '</h3><p class="dim">' + puzzleGoalText(daily) + '</p></div>' +
       '<button class="btn primary" data-puzzle="' + PUZZLES.indexOf(daily) + '">开始今日谜题</button></div>' +
       '<div class="puzzle-progress"><span>已完成 ' + completed + ' / ' + PUZZLES.length +
       '</span><span>连续 ' + streakNow + ' 天 · 最佳 ' + (streak.best || 0) + ' 天</span>' +
@@ -1926,7 +1985,7 @@
         var done = ids.filter(function (i) { return solved.indexOf(i) >= 0; }).length;
         return '<details class="puzzle-group"' + (groupIndex === 0 || filter !== "all" ? " open" : "") + '>' +
           '<summary><span class="puzzle-group-icon">' + icon("puzzle") + '</span><span class="puzzle-group-name">' +
-          esc(title) + '<small>难度 ' + PUZZLES[ids[0]].level + ' · 白方一步将杀</small></span>' +
+          esc(title) + '<small>难度 ' + PUZZLES[ids[0]].level + ' · ' + puzzleGoalText(PUZZLES[ids[0]]) + '</small></span>' +
           '<span class="puzzle-count">' + done + ' / ' + ids.length + '</span></summary>' +
           '<div class="puzzle-numbers">' + visible.map(function (i) {
             var doneClass = solved.indexOf(i) >= 0 ? " is-solved" : "";
@@ -1950,6 +2009,134 @@
       var b = event.target.closest("[data-puzzle]");
       if (b && box.contains(b)) startPuzzle(Number(b.getAttribute("data-puzzle")));
     };
+    hydrate();
+  }
+
+  /* ================= 课程模式 ================= */
+  var COURSES = /*__COURSES__*/ [{"id":"lesson-1","intro":"先认识战场：8×8 的棋盘，和每种棋子怎么走。","introEn":"Meet the battlefield: an 8x8 board and how every piece moves.","puzzleGoal":"mate1","puzzleThemes":["马将杀","兵将杀"],"steps":[{"fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","text":"这是开局局面：白棋在下、黑棋在上，每方 16 个子。记住口诀——后站自己的颜色格：白后在白格 d1，黑后在黑格 d8。","textEn":"This is the starting position: White at the bottom, Black at the top, 16 pieces each. Remember: the queen goes on her own color — white queen on light d1, black queen on dark d8."},{"fen":"rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1","text":"兵最特别：直着走（第一步可走两格），却斜着吃子。白兵刚从 e2 冲到 e4，占住中心。","textEn":"Pawns are weird: they move straight (two squares on their first move) but capture diagonally. This pawn just jumped from e2 to e4, grabbing the center."},{"fen":"4k3/8/8/8/3N4/8/8/4K3 w - - 0 1","text":"马走「日」字（2+1 的 L 形），而且是全场唯一能跳过其他棋子的。d4 的马能跳到 8 个格子，试着数一数。","textEn":"Knights move in an L shape (2+1) and are the only pieces that can jump over others. The knight on d4 can reach 8 squares — try counting them."},{"fen":"4k3/8/8/8/3Q4/8/8/4K3 w - - 0 1","text":"车走直线、象走斜线，后 = 车 + 象，所以后是全场最强的子。d4 的后横、竖、斜都能走。","textEn":"Rooks go straight, bishops go diagonal, and the queen is both combined — the strongest piece on the board. The queen on d4 covers ranks, files and diagonals."},{"fen":"8/8/8/3k4/8/3K4/8/8 w - - 0 1","text":"王每步只能走一格，横竖斜都行，但不能走进对方攻击的格子，两个王也不能贴在一起。王被将死，比赛就结束。","textEn":"The king moves just one square in any direction, but never into attack, and the two kings can never stand next to each other. Checkmate the king and the game ends."}],"title":"棋盘与棋子走法","titleEn":"The Board and How Pieces Move"},{"id":"lesson-2","intro":"吃掉对方的子占便宜，将军就是直接威胁对方的王。","introEn":"Capture pieces to get ahead, and give check to threaten the enemy king.","puzzleGoal":"mate1","puzzleThemes":["车将杀","后将杀"],"steps":[{"fen":"rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2","text":"白兵在 e4，黑兵在 d5，正好在它的斜前方——兵斜着吃，所以可以 exd5。注意兵不能直着吃子。","textEn":"The white pawn on e4 has a black pawn on d5, right on its diagonal — pawns capture diagonally, so exd5 works. Pawns can never capture straight ahead."},{"fen":"rnbqkbnr/ppp1pppp/8/3P4/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2","text":"吃完之后白兵站上了 d5。吃子就是把对方的子拿掉、自己的子占过去，一来一回赚了一个兵。","textEn":"After the capture the white pawn sits on d5. Capturing removes the enemy piece and puts yours in its place — that's one pawn up."},{"fen":"4k3/8/8/8/8/8/8/R4K2 w - - 0 1","text":"将军 = 攻击对方的王，对方必须立刻应对。白车在 a1，一步 Ra8+ 就能沿底线将军黑王。","textEn":"Check means attacking the enemy king, and they must respond right away. The rook on a1 can play Ra8+ to check along the back rank."},{"fen":"R3k3/8/8/8/8/8/8/5K2 b - - 0 1","text":"黑王被将军了！应对将军只有三招：挪王、垫子挡住、吃掉攻击者。这里只能挪王，比如 Ke7。","textEn":"Black's king is in check! There are only three answers: move the king, block the attack, or capture the attacker. Here only moving works, like Ke7."},{"fen":"r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3","text":"吃子前先算账：兵=1、马/象=3、车=5、后=9，王无价。拿后换兵是血亏，拿兵换后是血赚。","textEn":"Do the math before capturing: pawn=1, knight/bishop=3, rook=5, queen=9, king priceless. Trading your queen for a pawn is a disaster; the reverse is a jackpot."}],"title":"吃子与将军","titleEn":"Captures and Check"},{"id":"lesson-3","intro":"将军 + 无路可逃 = 将杀，底线杀是最经典的一种。","introEn":"Check plus no escape equals checkmate — and the back-rank mate is the classic.","puzzleGoal":"mate1","puzzleThemes":["底线车杀","车将杀"],"steps":[{"fen":"6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1","text":"看黑王：躲在 g8，前面 f7、g7、h7 三个自己的兵把逃跑路线全堵死了。白车在 d1，盯着整条底线。","textEn":"Look at Black's king on g8: its own pawns on f7, g7 and h7 block every escape square. White's rook on d1 is eyeing the whole back rank."},{"fen":"3R2k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1","text":"Rd8#！车冲到底线将军，黑王被自己的兵墙困住，无处可逃——这就是底线杀，将杀获胜。","textEn":"Rd8#! The rook crashes onto the back rank with check, and the king is trapped by its own pawn wall. That's a back-rank mate — game over."},{"fen":"6k1/5pp1/7p/8/8/8/5PPP/3R2K1 w - - 0 1","text":"这次黑棋提前把 h 兵推到了 h6，给王留了个「气口」。同样的 Rd8+ 还能将杀吗？","textEn":"This time Black pushed the h-pawn to h6 early, giving the king a breathing hole. Does Rd8+ still mate?"},{"fen":"3R4/5ppk/7p/8/8/8/5PPP/6K1 w - - 0 2","text":"不能了：黑王从气口 Kh7 溜走了。所以易位后记得推一格边兵给王留气口，免得被底线杀偷家。","textEn":"Nope: the king slipped out with Kh7. So after castling, push a rook pawn one square to make luft, or you might get back-rank mated."}],"title":"将杀概念：底线杀","titleEn":"Checkmate: The Back-Rank Mate"},{"id":"lesson-4","intro":"后是最强的杀手，f7 是开局最脆弱的格子。","introEn":"The queen is the deadliest finisher, and f7 is the weakest square in the opening.","puzzleGoal":"mate1","puzzleThemes":["学者将杀","后将杀","后底线"],"steps":[{"fen":"r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4","text":"黑棋刚走 Nf6 却忘了 f7：这个兵只有王在保护。白后在 h5、象在 c4，两门炮都瞄着 f7。","textEn":"Black just played Nf6 and forgot about f7 — that pawn is only defended by the king. White's queen on h5 and bishop on c4 both aim at f7."},{"fen":"r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 4","text":"Qxf7#！后吃掉 f7 将军，背后有象 c4 保护，王吃不掉也逃不走。只用 4 步，这叫学者将杀。","textEn":"Qxf7#! The queen takes on f7 with check, protected by the bishop on c4, so the king can't capture or run. Mate in 4 moves — that's Scholar's Mate."},{"fen":"r1bqkbnr/pppp1p1p/2n3p1/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 0 4","text":"但黑棋有防法：g6 把后赶走。学者将杀只能偷袭不设防的人，遇到防守就乖乖退后、正常出子。","textEn":"But Black can defend: g6 kicks the queen away. Scholar's Mate only works on the unprepared — against a defense, retreat and just develop normally."},{"fen":"7k/8/5KQ1/8/8/8/8/8 w - - 0 1","text":"残局后杀王：把对方王逼到角落，自己的王贴上来帮忙。后在 g6、白王在 f6，下一步就能杀。","textEn":"Queen vs king in the endgame: push their king into the corner and bring your own king up to help. Queen on g6, king on f6 — mate is next."},{"fen":"7k/6Q1/5K2/8/8/8/8/8 b - - 0 1","text":"Qg7#！后贴到王脸上将军，背后有白王 f6 撑腰，黑王吃不掉、逃不掉。记住：后杀王一定要有王帮忙保护。","textEn":"Qg7#! The queen checks right in the king's face, backed up by the white king on f6, so it can't be captured. Rule: a queen mate needs your king's support."}],"title":"后杀与学者将杀","titleEn":"Queen Mates and Scholar's Mate"},{"id":"lesson-5","intro":"王被自己的子闷死、马和车联手——这些杀法帅到没朋友。","introEn":"Kings smothered by their own pieces, knight-and-rook combos — these mates are pure style.","puzzleGoal":"mate1","puzzleThemes":["后闷杀","马将杀"],"steps":[{"fen":"6rk/6pp/8/6N1/8/8/8/6K1 w - - 0 1","text":"黑王在 h8，周围全是自己人：车 g8、兵 g7 和 h7。白马在 g5，正好能跳到 f7。","textEn":"Black's king on h8 is surrounded by its own army: rook g8, pawns g7 and h7. White's knight on g5 can hop to f7."},{"fen":"6rk/5Npp/8/8/8/8/8/6K1 b - - 0 1","text":"Nf7#！马将军无法垫子挡，王又被自己的子闷得动弹不得——闷杀！马是唯一能这样杀的子。","textEn":"Nf7#! A knight check can't be blocked, and the king is smothered by its own pieces. Smothered mate — only a knight can do this."},{"fen":"7k/R7/5N2/8/8/8/8/6K1 w - - 0 1","text":"再看阿拉伯杀：马在 f6，管住了 g8 和 h7；车在 a7，准备横扫到 h7。","textEn":"Now the Arabian mate: the knight on f6 covers g8 and h7, and the rook on a7 is ready to swing over to h7."},{"fen":"7k/7R/5N2/8/8/8/8/6K1 b - - 0 1","text":"Rh7#！车贴脸将军，马在背后保护它，王逃去 g8 的路也被马封死。马+车在角落是绝配。","textEn":"Rh7#! The rook checks point-blank, the knight protects it, and the escape to g8 is covered too. Knight plus rook in the corner is a killer combo."}],"title":"闷杀与特殊杀法","titleEn":"Smothered Mate and Fancy Finishes"},{"id":"lesson-6","intro":"占中心、出子、王车易位——开局就记这三件事。","introEn":"Control the center, develop pieces, castle — that's the whole opening plan.","puzzleGoal":"tactic","puzzleThemes":["学者将杀","赢后"],"steps":[{"fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","text":"开局三原则：①兵占中心（e4/d4）②马象尽快出动 ③王车易位保王安全。别一上来就乱冲边兵。","textEn":"Three opening rules: 1) pawns grab the center (e4/d4), 2) get knights and bishops out fast, 3) castle your king to safety. No random flank pawn pushes."},{"fen":"r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4","text":"意大利开局的样子：双方都占了中心，马象都出来了。白棋下一步就可以王车易位。","textEn":"This is the Italian Game: both sides claimed the center and developed knights and bishops. White can castle next move."},{"fen":"r1bq1rk1/pppp1ppp/2n2n2/2b1p3/2B1P3/3P1N2/PPP2PPP/RNBQ1RK1 w - - 6 6","text":"双方都易位了：王躲进兵墙后面，车也连通了。王车易位是唯一能一步走两个子的招，越早越好。","textEn":"Both sides have castled: kings tucked behind pawn walls, rooks connected. Castling moves two pieces at once — do it early."},{"fen":"r1bqkbnr/pppp1ppp/2n5/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR w KQkq - 2 3","text":"反面教材：后太早出门还贪吃 e5 兵？Qxe5+ 会被 Nc6 直接吃掉后。记住：开局别让后单干、别贪小便宜。","textEn":"Bad example: the queen came out early and wants to grab e5? Qxe5+ just loses her to the knight on c6. Lesson: don't send the queen out alone or get greedy."}],"title":"开局原则","titleEn":"Opening Principles"},{"id":"lesson-7","intro":"一个子同时攻击两个目标，对方只能救一个。","introEn":"One piece attacks two targets at once — your opponent can only save one.","puzzleGoal":"tactic","puzzleThemes":["马叉","兵叉","赢后"],"steps":[{"fen":"2q3k1/8/6N1/8/8/8/8/6K1 w - - 0 1","text":"白马在 g6，黑王 g8、黑后 c8。马跳到 e7 会同时将军王、攻击后——这就是马叉！","textEn":"White knight on g6, black king on g8, black queen on c8. Jumping to e7 checks the king and attacks the queen at the same time — a knight fork!"},{"fen":"2q4k/4N3/8/8/8/8/8/6K1 w - - 0 2","text":"Ne7+ 之后黑王只能躲开（Kh8），下一步白棋白吃黑后。带将军的叉最狠，因为对方必须先救王。","textEn":"After Ne7+ the king has to move (Kh8), and White wins the queen next. A fork with check is the nastiest kind, because the king must be saved first."},{"fen":"4k3/8/8/3n1r2/8/4P3/8/4K3 w - - 0 1","text":"兵也能叉：白兵在 e3，黑马 d5、黑车 f5。兵往前推一格 e4，正好同时攻击两边。","textEn":"Pawns can fork too: white pawn on e3, black knight on d5, black rook on f5. Pushing e4 attacks both of them at once."},{"fen":"4k3/8/8/3n1r2/4P3/8/8/4K3 b - - 0 1","text":"e4 完成兵叉！一个 1 分的兵同时威胁马（3 分）和车（5 分），黑棋只能保一个，另一个被吃。","textEn":"e4 completes the pawn fork! A 1-point pawn threatens a knight (3) and a rook (5) — Black can only save one of them."}],"title":"战术入门：叉","titleEn":"Tactics 101: Forks"},{"id":"lesson-8","intro":"串是把大子赶走吃后面的，闪击是挪开子露出后面的炮火。","introEn":"Skewers chase the big piece to grab what's behind; discovered attacks unmask hidden firepower.","puzzleGoal":"tactic","puzzleThemes":["串击","赢后","赢车"],"steps":[{"fen":"4q3/4k3/8/8/8/8/8/3R2K1 w - - 0 1","text":"串击长这样：黑王 e7、黑后 e8 在同一条线上，王在前、后在后。白车 d1 准备横移将军。","textEn":"Here's a skewer setup: black king e7 and queen e8 on the same file, king in front, queen behind. White's rook on d1 is about to slide over with check."},{"fen":"4q3/8/3k4/8/8/8/8/4R1K1 w - - 0 2","text":"Re1+ 将军，黑王只能躲开（Kd6），把身后的后暴露出来——下一步 Rxe8 白赚一个后。","textEn":"Re1+ checks, the king must step aside (Kd6), exposing the queen behind it — Rxe8 wins the queen next move."},{"fen":"7k/8/3q4/8/3N4/8/1B6/6K1 w - - 0 1","text":"闪击：白象 b2 瞄着 h8 的黑王，但自家马 d4 挡在中间。马一挪开，象的火力就露出来了。","textEn":"Discovered attack: the bishop on b2 aims at the king on h8, but White's own knight on d4 is in the way. Move the knight and the bishop's firepower is unleashed."},{"fen":"6k1/8/3q4/5N2/8/8/1B6/6K1 w - - 0 2","text":"Nf5+！马挪开露出象的将军（闪将），马自己还顺手攻击黑后 d6。黑王躲开后，白棋吃后，大赚。","textEn":"Nf5+! Moving the knight uncovers the bishop's check, and the knight also attacks the queen on d6. Once the king moves, White takes the queen. Huge."}],"title":"战术：串与闪击","titleEn":"Tactics: Skewers and Discovered Attacks"},{"id":"lesson-9","intro":"残局拼的是王和兵：护送兵升变，小心逼和陷阱。","introEn":"Endgames are about king and pawn: escort your pawn to promotion, and watch out for stalemate traps.","puzzleGoal":"mixed","puzzleThemes":["兵将杀","后将杀"],"steps":[{"fen":"k7/4P3/4K3/8/8/8/8/8 w - - 0 1","text":"兵走到最后一行就能升变，通常升后。白兵 e7、白王 e6 在旁边护航，黑王远在 a8，拦不住了。","textEn":"A pawn reaching the last rank promotes, usually to a queen. The pawn on e7 has its king on e6 as escort, and Black's king is way over on a8."},{"fen":"k3Q3/8/4K3/8/8/8/8/8 b - - 0 1","text":"e8=Q 升变成功！后+王对单王是必胜，但要把对方王逼到边角再杀，别急着贴脸。","textEn":"e8=Q, promotion done! Queen and king vs lone king is a win, but push their king to the edge first — don't rush in too close."},{"fen":"4k3/8/4K3/4P3/8/8/8/8 w - - 0 1","text":"王兵残局口诀：王走在兵前面开路。白王 e6 在兵 e5 前面，黑王 e8 挡不住，慢慢护送兵往前推。","textEn":"King-and-pawn rule: the king walks in front of the pawn. White's king on e6 leads the e5 pawn, and Black's king on e8 can't stop the escort."},{"fen":"7k/5Q2/6K1/8/8/8/8/8 b - - 0 1","text":"小心逼和！黑王 h8 没被将军却一步都走不了，这叫逼和（stalemate），直接判和棋——大优局面白白丢掉。","textEn":"Watch out for stalemate! The king on h8 is not in check but has no legal move, so it's an instant draw — a won game thrown away."}],"title":"残局基础：王兵残局与升变","titleEn":"Endgame Basics: King, Pawn and Promotion"},{"id":"lesson-10","intro":"把前面学的全用上：杀法、叉、串、升变轮番上场。","introEn":"Put it all together: mates, forks, skewers and promotion, all in one round.","puzzleGoal":"mixed","puzzleThemes":["两步将杀","马叉","串击"],"steps":[{"fen":"6k1/5ppp/8/8/8/8/8/3Q2K1 w - - 0 1","text":"练习 1：黑王被自己的兵墙堵在底线，白后在 d1。一步将杀，找得到吗？（提示：想想第 3 课的底线杀，换成后也一样。）","textEn":"Puzzle 1: Black's king is walled in on the back rank, White's queen is on d1. Mate in one — can you find it? (Hint: lesson 3's back-rank mate works with a queen too.)"},{"fen":"1k1q4/8/8/N7/8/8/8/6K1 w - - 0 1","text":"练习 2：黑王 b8、黑后 d8，白马在 a5。跳一步同时将军又攻击后，赢下黑后。（提示：第 7 课的马叉。）","textEn":"Puzzle 2: Black king b8, queen d8, white knight a5. One jump checks the king and attacks the queen. (Hint: the knight fork from lesson 7.)"},{"fen":"3q4/3k4/8/8/8/8/8/2R3K1 w - - 0 1","text":"练习 3：黑王 d7 站在黑后 d8 前面，白车在 c1。先将军赶走王，再吃掉后面的后。（提示：第 8 课的串击。）","textEn":"Puzzle 3: Black's king on d7 stands in front of the queen on d8, White's rook is on c1. Check the king away, then take the queen. (Hint: the skewer from lesson 8.)"},{"fen":"7k/5P2/5K2/8/8/8/8/8 w - - 0 1","text":"练习 4：白兵 f7、白王 f6、黑王 h8，两步将杀。先升变将军，黑王只能躲到 h7，再用后贴脸杀。（提示：第 9 课升变 + 第 4 课后杀。）","textEn":"Puzzle 4: Pawn f7, white king f6, black king h8 — mate in two. Promote with check, the king must go to h7, then mate with the queen up close. (Hint: promotion from lesson 9 plus the queen mate from lesson 4.)"}],"title":"综合练习","titleEn":"Mixed Practice"}];
+  S.courseView = { lessonId: null, step: 0 };
+
+  function courseLangEn() { return Boolean(window.I18n && I18n.lang === "en"); }
+  function lessonPuzzles(lesson, lessonIndex) {
+    var themes = lesson.puzzleThemes || [];
+    var candidates = [];
+    PUZZLES.forEach(function (p, i) {
+      if (themes.indexOf(p.title) >= 0) { candidates.push(i); }
+    });
+    if (candidates.length < 4) {
+      PUZZLES.forEach(function (p, i) {
+        if (candidates.indexOf(i) < 0 && (!p.goal || p.goal === "mate1")) { candidates.push(i); }
+      });
+    }
+    candidates.sort(function (a, b) {
+      return (PUZZLES[a].level - PUZZLES[b].level) || (a - b);
+    });
+    var picked = [];
+    var start = candidates.length ? (lessonIndex * 2) % candidates.length : 0;
+    for (var k = 0; k < candidates.length && picked.length < 4; k++) {
+      picked.push(candidates[(start + k) % candidates.length]);
+    }
+    return picked;
+  }
+  function courseSolvedIdxs(lessonId) {
+    return (Store.course.solved && Store.course.solved[lessonId]) || [];
+  }
+  function renderCourse() {
+    var box = el("courseBody");
+    if (!box) { return; }
+    var en = courseLangEn();
+    var view = S.courseView;
+    var lessonIndex = -1;
+    COURSES.forEach(function (lesson, i) { if (lesson.id === view.lessonId) { lessonIndex = i; } });
+    if (lessonIndex >= 0) {
+      renderLesson(box, COURSES[lessonIndex], lessonIndex, en);
+      return;
+    }
+    var completedCount = COURSES.filter(function (lesson) {
+      return Store.course.completed.indexOf(lesson.id) >= 0;
+    }).length;
+    box.innerHTML =
+      '<div class="course-progress"><span>已完成 ' + completedCount + ' / ' + COURSES.length + ' 节</span>' +
+      '<progress value="' + completedCount + '" max="' + COURSES.length + '" aria-label="课程进度"></progress></div>' +
+      '<div class="course-path">' + COURSES.map(function (lesson, i) {
+        var done = Store.course.completed.indexOf(lesson.id) >= 0;
+        var unlocked = i === 0 || Store.course.completed.indexOf(COURSES[i - 1].id) >= 0;
+        var idxs = lessonPuzzles(lesson, i);
+        var solvedCount = idxs.filter(function (idx) {
+          return courseSolvedIdxs(lesson.id).indexOf(idx) >= 0;
+        }).length;
+        var stateCls = done ? " is-done" : (unlocked ? " is-current" : " is-locked");
+        return '<div class="course-node' + stateCls + '">' +
+          '<span class="course-node-dot">' + (done ? "✓" : (unlocked ? String(i + 1) : "🔒")) + '</span>' +
+          '<div class="course-node-card"><div class="course-node-title">' +
+          esc(en && lesson.titleEn ? lesson.titleEn : lesson.title) + '</div>' +
+          '<p class="dim">' + esc(en && lesson.introEn ? lesson.introEn : lesson.intro) + '</p>' +
+          '<div class="course-node-meta"><span>练习 ' + solvedCount + ' / ' + idxs.length + '</span>' +
+          (unlocked
+            ? '<button class="btn' + (done ? "" : " primary") + '" data-lesson="' + esc(lesson.id) + '">' +
+              (done ? "重刷本节" : (solvedCount > 0 ? "继续学习" : "开始学习")) + '</button>'
+            : '<span class="dim">完成上一节解锁</span>') +
+          '</div></div></div>';
+      }).join("") + '</div>';
+    UI.qsa("[data-lesson]", box).forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        S.courseView = { lessonId: btn.getAttribute("data-lesson"), step: 0 };
+        renderCourse();
+        window.scrollTo(0, 0);
+      });
+    });
+    hydrate();
+  }
+  function renderLesson(box, lesson, lessonIndex, en) {
+    var steps = lesson.steps || [];
+    var step = Math.max(0, Math.min(steps.length - 1, S.courseView.step || 0));
+    S.courseView.step = step;
+    var current = steps[step] || {};
+    var idxs = lessonPuzzles(lesson, lessonIndex);
+    var solved = courseSolvedIdxs(lesson.id);
+    var nextUnsolved = idxs.filter(function (idx) { return solved.indexOf(idx) < 0; })[0];
+    box.innerHTML =
+      '<button class="btn ghost" id="courseBack">' + icon("arrow-left") + '<span>返回课程路径</span></button>' +
+      '<div class="course-lesson"><div class="course-lesson-main">' +
+      '<h3>' + esc(en && lesson.titleEn ? lesson.titleEn : lesson.title) + '</h3>' +
+      '<p class="dim">' + esc(en && lesson.introEn ? lesson.introEn : lesson.intro) + '</p>' +
+      '<div class="course-board">' + miniBoard(current.fen || INITIAL_FEN) + '</div>' +
+      '<p class="course-step-text">' + esc(en && current.textEn ? current.textEn : (current.text || "")) + '</p>' +
+      '<div class="course-step-nav"><button class="btn" id="coursePrev"' + (step === 0 ? " disabled" : "") + '>上一步</button>' +
+      '<span class="dim">' + (step + 1) + ' / ' + steps.length + '</span>' +
+      '<button class="btn" id="courseNext"' + (step >= steps.length - 1 ? " disabled" : "") + '>下一步</button></div>' +
+      '</div><div class="course-lesson-side"><h4>本节练习</h4>' +
+      '<p class="dim">全部做对即可通关本节，解锁下一节。</p>' +
+      '<div class="course-puzzle-list">' + idxs.map(function (idx, k) {
+        var isSolved = solved.indexOf(idx) >= 0;
+        return '<button class="course-puzzle' + (isSolved ? " is-solved" : "") + '" data-course-puzzle="' + idx + '">' +
+          '<span>' + (isSolved ? "✓ " : "") + '练习 ' + (k + 1) + ' · ' + esc(PUZZLES[idx].title) + '</span>' +
+          '<small>' + puzzleGoalText(PUZZLES[idx]) + '</small></button>';
+      }).join("") + '</div>' +
+      (nextUnsolved !== undefined
+        ? '<button class="btn primary block" id="courseStartPractice">开始练习</button>'
+        : '<p class="course-done-note">本节已通关 ✓</p>') +
+      '</div></div>';
+    el("courseBack").addEventListener("click", function () {
+      S.courseView = { lessonId: null, step: 0 };
+      renderCourse();
+      window.scrollTo(0, 0);
+    });
+    var prev = el("coursePrev"), next = el("courseNext");
+    if (prev) { prev.addEventListener("click", function () { S.courseView.step = step - 1; renderCourse(); }); }
+    if (next) { next.addEventListener("click", function () { S.courseView.step = step + 1; renderCourse(); }); }
+    function startCoursePuzzle(idx) {
+      startPuzzle(idx, { lessonId: lesson.id, puzzleIdxs: idxs.slice() });
+    }
+    UI.qsa("[data-course-puzzle]", box).forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        startCoursePuzzle(Number(btn.getAttribute("data-course-puzzle")));
+      });
+    });
+    var startBtn = el("courseStartPractice");
+    if (startBtn && nextUnsolved !== undefined) {
+      startBtn.addEventListener("click", function () { startCoursePuzzle(nextUnsolved); });
+    }
     hydrate();
   }
 
