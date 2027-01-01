@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>隐私协议 · Privacy Policy | ykxchess</title>
-  <link rel="stylesheet" href="assets/css/legal.css?v=1.36.8">
+  <link rel="stylesheet" href="assets/css/legal.css?v=1.36.9">
 </head>
 <body>
   <main>
@@ -15,14 +15,15 @@
     <h2>1. 收集的数据</h2>
     <ul>
       <li><strong>账号数据</strong>：用户名、昵称、头像选择、密码哈希（不明文保存密码）；注册时生成的恢复码仅保存哈希，明文只显示一次。</li>
-      <li><strong>对局与战绩</strong>：联机对局记录（走法、结果、ELO 变化）、谜题完成记录、课程进度、活动与头衔进度、信誉分与变动记录。</li>
+      <li><strong>对局与战绩</strong>：联机对局记录（走法、结果、ELO 变化）、谜题完成记录、课程进度、活动与头衔进度、信誉分与变动记录、NNUE 等额度使用记录。</li>
       <li><strong>云同步数据</strong>：登录后同步的设置、对局库、开局热力与课程进度等快照。</li>
-      <li><strong>社交内容</strong>：好友关系、私信、联机聊天、举报与建议中你提交的内容；在线状态与最后活跃时间（可在设置中隐藏在线状态）。</li>
-      <li><strong>安全数据</strong>：为限流、防刷注册与异常检测，我们保存 IP 地址的哈希值，不在应用数据库中保存明文 IP；登录失败记录用于账号锁定保护。</li>
+      <li><strong>社交内容</strong>：好友关系、私信、联机聊天、举报与建议中你提交的内容、站内通知、邀请关系；在线状态与最后活跃时间（可在设置中隐藏在线状态）。</li>
+      <li><strong>安全数据</strong>：为限流、防刷注册与异常检测，我们保存 IP 地址的哈希值（包括注册时 IP 的哈希，与账号关联保存），不在应用数据库中保存明文 IP；登录失败记录用于账号锁定保护。</li>
       <li><strong>推送订阅</strong>：开启浏览器推送后保存推送订阅信息（端点与密钥），用于发送好友、私信、挑战等通知；关闭推送后可删除。</li>
       <li><strong>访问统计</strong>：使用 Cloudflare Web Analytics 收集匿名汇总数据（访问量、来源、国家/地区、设备与浏览器类型），不使用 cookie，不追踪个人。</li>
     </ul>
     <p>我们不收集注册邮箱、手机号、真实姓名、身份证件或支付信息，也不要求提供位置信息。</p>
+    <p>公开可见信息：用户名、昵称、头像、ELO、头衔与会员状态会在排行榜、好友与用户搜索中公开显示；在线状态同样公开，可在设置中隐藏。私信、云同步数据与信誉记录不公开。</p>
 
     <h2>2. 数据用途</h2>
     <p>数据仅用于提供账号登录、联机对局、ELO 与排行榜、云同步、通知推送、活动奖励发放、社区管理（举报处理、信誉与封禁）以及防滥用与安全保护。我们不出售用户数据，不投放广告，不将数据用于与服务无关的营销。</p>
@@ -40,14 +41,15 @@
     <ul>
       <li><strong>Cloudflare</strong>：提供托管、数据库、CDN 与 Web Analytics 匿名统计；为运行服务会处理网络请求（如 IP 地址与请求日志），遵循其隐私政策。</li>
       <li><strong>Cloudflare Turnstile</strong>：注册时的人机验证，可能处理浏览器与网络特征以区分真人与机器人。</li>
-      <li><strong>AI 审核模型服务商</strong>：启用 AI 审核时，仅在举报或异常审查时，相关举报内容、对局记录与聊天片段可能发送至维护者配置的模型服务商（当前为 DeepSeek 兼容接口）供审核参考；不发送密码、恢复码或推送订阅信息。AI 结论仅供参考，处罚由维护者决定。</li>
+      <li><strong>AI 审核模型服务商</strong>：启用 AI 审核时，仅在举报或异常审查时，相关举报内容、对局记录、聊天片段，以及被审用户的用户名、昵称、ELO、信誉分、注册时间和历史标记与举报记录，可能发送至维护者配置的模型服务商（当前为 DeepSeek 兼容接口）供审核参考；不发送密码、恢复码或推送订阅信息。AI 结论仅供参考，处罚由维护者决定。</li>
+      <li><strong>浏览器推送服务</strong>：开启推送后，通知标题与正文经你浏览器厂商的推送服务（如 Apple、Google、Mozilla 的推送服务）加密转发到你的设备。</li>
       <li><strong>itch.io / GitHub Pages</strong>：在 itch.io 嵌入版或 GitHub Pages 镜像访问时，相应平台可能按其政策记录访问日志；账号数据仍存储于我们的 Cloudflare 后端。</li>
     </ul>
 
     <p>第三方服务仅处理其功能所必需的数据：人机验证处理验证信号，统计服务处理匿名访问数据，AI 审核仅在举报或异常审查时接收相关对局与聊天片段。第三方有各自的隐私政策；使用 itch.io 等外部平台访问本站时，还受该平台规则约束。</p>
 
     <h2>5. 数据保留</h2>
-    <p>账号数据在账号存续期间保留。注销账号后，账号、云同步、好友、私信、通知与推送订阅等关联数据将被删除；历史对局可能以匿名形式保留，为处理申诉与维护安全所必需的管理记录可能保留一段时间。安全日志（IP 哈希、限流记录）会定期清理。备份中的数据会在备份轮换后清除。</p>
+    <p>账号数据在账号存续期间保留。注销账号后，账号、云同步、好友、私信、通知、推送订阅、联机对局记录、信誉与举报记录等关联数据将被删除；管理操作日志中可能保留用户名等必要记录。安全日志（IP 哈希、限流记录）会定期清理。备份中的数据会在备份轮换后清除。</p>
 
     <h2>6. 你的权利</h2>
     <ul>
@@ -77,14 +79,15 @@
       <h3>1. Data we collect</h3>
       <ul>
         <li><strong>Account data</strong>: username, nickname, avatar choice, and a password hash (passwords are never stored in plain text). The recovery code generated at registration is stored only as a hash and shown once.</li>
-        <li><strong>Games and records</strong>: online game records (moves, results, ELO changes), puzzle completions, course progress, event and title progress, credit score and its change history.</li>
+        <li><strong>Games and records</strong>: online game records (moves, results, ELO changes), puzzle completions, course progress, event and title progress, credit score and its change history, and quota usage records such as NNUE usage.</li>
         <li><strong>Cloud sync data</strong>: snapshots of settings, game library, opening heat and course progress synced while signed in.</li>
-        <li><strong>Social content</strong>: friends, direct messages, online chat, reports and suggestions you submit; online status and last-active time (online visibility can be hidden in settings).</li>
-        <li><strong>Security data</strong>: hashed IP addresses for rate limiting, registration abuse prevention and anomaly detection; plaintext IP addresses are not stored in the application database. Failed login records support account lockout protection.</li>
+        <li><strong>Social content</strong>: friends, direct messages, online chat, reports and suggestions you submit, in-app notifications, and invitation relationships; online status and last-active time (online visibility can be hidden in settings).</li>
+        <li><strong>Security data</strong>: hashed IP addresses for rate limiting, registration abuse prevention and anomaly detection, including a hash of your registration IP stored with your account; plaintext IP addresses are not stored in the application database. Failed login records support account lockout protection.</li>
         <li><strong>Push subscriptions</strong>: if you enable browser push, we store the subscription endpoint and keys to send friend, message and challenge notifications; you can remove it by disabling push.</li>
         <li><strong>Visit statistics</strong>: Cloudflare Web Analytics collects anonymous, aggregated data (page views, referrers, country/region, device and browser types) with no cookies and no individual tracking.</li>
       </ul>
       <p>We do not collect registration email addresses, phone numbers, real names, identity documents or payment information, and we do not request location.</p>
+      <p>Publicly visible information: your username, nickname, avatar, ELO, title and membership status are shown publicly on leaderboards and in friend and user search; online status is also public and can be hidden in settings. Direct messages, cloud-sync data and credit records are not public.</p>
 
       <h3>2. How data is used</h3>
       <p>Data is used only to provide sign-in, online games, ELO and leaderboards, cloud sync, push notifications, event rewards, community moderation (reports, credit and bans), and abuse prevention and security. We do not sell user data, show advertising, or use data for unrelated marketing.</p>
@@ -102,14 +105,15 @@
       <ul>
         <li><strong>Cloudflare</strong>: hosting, database, CDN and anonymous Web Analytics; it processes network requests (such as IP addresses and request logs) to operate the service, under its own privacy policy.</li>
         <li><strong>Cloudflare Turnstile</strong>: human verification at registration, which may process browser and network signals to distinguish people from bots.</li>
-        <li><strong>AI review model provider</strong>: when AI review is enabled, and only during report or anomaly review, relevant report content, game records and chat excerpts may be sent to the maintainer-configured model provider (currently a DeepSeek-compatible API). Passwords, recovery codes and push subscriptions are never sent. AI output only advises; penalties are decided by the maintainer.</li>
+        <li><strong>AI review model provider</strong>: when AI review is enabled, and only during report or anomaly review, relevant report content, game records and chat excerpts, together with the reviewed user's username, nickname, ELO, credit score, registration time and past flags and reports, may be sent to the maintainer-configured model provider (currently a DeepSeek-compatible API). Passwords, recovery codes and push subscriptions are never sent. AI output only advises; penalties are decided by the maintainer.</li>
+        <li><strong>Browser push services</strong>: if you enable push, notification titles and bodies are relayed, encrypted, through your browser vendor's push service (such as Apple's, Google's or Mozilla's) to your device.</li>
         <li><strong>itch.io / GitHub Pages</strong>: when you use the itch.io embed or the GitHub Pages mirror, those platforms may log visits under their own policies; account data still lives in our Cloudflare backend.</li>
       </ul>
 
       <p>Third parties process only what their function requires: human verification processes verification signals, analytics processes anonymous visit data, and AI review receives relevant game and chat excerpts only during report or anomaly review. Third parties have their own privacy policies; accessing this site via external platforms such as itch.io is also subject to their rules.</p>
 
       <h3>5. Data retention</h3>
-      <p>Account data is kept while the account exists. After deletion, the account, cloud sync data, friends, messages, notifications and push subscriptions are deleted; past games may remain anonymized, and moderation records needed for appeals and security may be kept for a period. Security logs (IP hashes, rate-limit records) are cleaned up periodically, and data in backups is removed as backups rotate.</p>
+      <p>Account data is kept while the account exists. After deletion, the account, cloud sync data, friends, messages, notifications, push subscriptions, online game records, and credit and report records are deleted; administration logs may retain necessary records such as the username. Security logs (IP hashes, rate-limit records) are cleaned up periodically, and data in backups is removed as backups rotate.</p>
 
       <h3>6. Your rights</h3>
       <ul>
@@ -133,6 +137,6 @@
     </section>
     <footer><a href="terms.html">用户协议 · Terms of Service</a> · <a href="license.html">开源许可与致谢 · License &amp; Credits</a></footer>
   </main>
-  <script src="assets/js/legal.js?v=1.36.8"></script>
+  <script src="assets/js/legal.js?v=1.36.9"></script>
 </body>
 </html>
