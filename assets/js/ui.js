@@ -58,7 +58,7 @@
 
   /* ---------------- 弹层 ---------------- */
 
-  var modalCtx = { onClose: null };
+  var modalCtx = { onClose: null, prevFocus: null };
 
   function openModal(cfg) {
     var root = el("modalRoot");
@@ -78,19 +78,29 @@
       actions.appendChild(b);
     });
     modalCtx.onClose = cfg.onClose || null;
+    modalCtx.prevFocus = document.activeElement;
     root.hidden = false;
     hydrate(root);
     if (typeof cfg.onMount === "function") { cfg.onMount(el("modalBody")); }
+    var firstBtn = actions.querySelector(".btn.primary") || actions.querySelector(".btn") || el("modalClose");
+    if (firstBtn) { firstBtn.focus(); }
   }
 
   function closeModal() {
     var root = el("modalRoot");
     if (!root) { return; }
+    if (root.hidden) { return; }
     root.hidden = true;
     var cb = modalCtx.onClose;
     modalCtx.onClose = null;
+    if (modalCtx.prevFocus && modalCtx.prevFocus.focus) { modalCtx.prevFocus.focus(); }
+    modalCtx.prevFocus = null;
     if (typeof cb === "function") { cb(); }
   }
+
+  if (document.addEventListener) { document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && el("modalRoot") && !el("modalRoot").hidden) { closeModal(); }
+  }); }
 
   function confirm(title, text, okLabel, onOk, cls) {
     openModal({

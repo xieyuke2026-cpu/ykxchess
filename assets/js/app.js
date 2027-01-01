@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.36.2";
+  window.__APP_VERSION = "1.36.3";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -3656,6 +3656,45 @@
     }, 500);
   }
 
+  function maybeShowItchPromo() {
+    var host = location.hostname || "";
+    if (/(^|\.)itch\.(io|zone)$/.test(host)) { return; }
+    if (document.referrer && /itch\.(io|zone)/.test(document.referrer)) { return; }
+    var now = Date.now();
+    try {
+      var dismissed = Number(localStorage.getItem("ykx-chess.itchPromoDismissedAt") || 0);
+      if (dismissed && now - dismissed < 7 * 24 * 3600 * 1000) { return; }
+      var shown = Number(localStorage.getItem("ykx-chess.itchPromoShownAt") || 0);
+      if (shown && new Date(shown).toDateString() === new Date(now).toDateString()) { return; }
+    } catch (e) { return; }
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries++;
+      if (tries > 120) { clearInterval(timer); return; }
+      if (document.querySelector(".i18n-overlay")) { return; }
+      if (!el("modalRoot").hidden) { return; }
+      if (S.route === "game" && S.game && !S.game.result) { return; }
+      clearInterval(timer);
+      try { localStorage.setItem("ykx-chess.itchPromoShownAt", String(Date.now())); } catch (e) {}
+      var en = a11yEn();
+      UI.openModal({
+        title: en ? "Free membership on itch.io" : "itch 评论区领会员",
+        body: '<p class="modal-text">' + esc(en
+          ? "ykx-chess is now on itch.io! The first 5 people to leave their ykx-chess username in the comments there get 5 days of membership, added manually by the developer."
+          : "ykx-chess 上架 itch.io 了！在 itch 页面评论区留下你的 ykx-chess 用户名，前 5 名可领 5 天会员，由开发者手动发放。") + "</p>",
+        actions: [
+          { label: en ? "Later" : "稍后再说", cls: "ghost" },
+          { label: en ? "Claim on itch.io" : "去 itch 领取", cls: "primary", onClick: function () {
+            window.open("https://ykx-studio.itch.io/ykx-chess", "_blank", "noopener");
+          } }
+        ],
+        onClose: function () {
+          try { localStorage.setItem("ykx-chess.itchPromoDismissedAt", String(Date.now())); } catch (e) {}
+        }
+      });
+    }, 1000);
+  }
+
   function init() {
     Store.applyTheme();
     if (window.Cloud) {
@@ -3816,6 +3855,7 @@
     document.addEventListener("keydown", onBoardKeydown);
     go("home");
     maybeShowA11yOnboarding();
+    setTimeout(maybeShowItchPromo, 6000);
   }
 
   window.addEventListener("beforeunload", function () {
