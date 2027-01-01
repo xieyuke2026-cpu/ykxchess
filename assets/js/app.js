@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.31.1";
+  window.__APP_VERSION = "1.32.0";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -1893,20 +1893,63 @@
     var daily = dailyPuzzle();
     var solved = [];
     try { solved = JSON.parse(localStorage.getItem("ykx-chess.puzzleSolved") || "[]"); } catch (e) { }
+    if (!Array.isArray(solved)) solved = [];
     var streak = puzzleStreakState();
     var streakNow = (streak.last === puzzleDayKey(0) || streak.last === puzzleDayKey(-1)) ? streak.streak : 0;
-    box.innerHTML = '<p style="grid-column:1/-1;font-weight:700">🔥 连胜 ' + streakNow +
-      ' 天 · 最佳 ' + (streak.best || 0) + ' 天</p>' +
-      PUZZLES.map(function (p, i) {
-      return '<button class="entry-card" data-puzzle="' + i + '">' +
-        '<span class="entry-top"><span class="entry-ico">' + icon("puzzle") + '</span>' +
-        '<span class="entry-tag">' + (solved.indexOf(i) >= 0 ? "✓ 已通过" : p === daily ? "今日谜题" : "难度 " + p.level) + '</span></span>' +
-        '<span class="entry-title">第 ' + (i + 1) + ' 题 · ' + esc(p.title) + '</span>' +
-        '<span class="entry-desc">白方一步将杀</span></button>';
-    }).join("");
-    UI.qsa("[data-puzzle]", box).forEach(function (b) {
-      b.addEventListener("click", function () { startPuzzle(Number(b.getAttribute("data-puzzle"))); });
+    var completed = PUZZLES.filter(function (_, i) { return solved.indexOf(i) >= 0; }).length;
+    var groups = {};
+    PUZZLES.forEach(function (p, i) {
+      if (!groups[p.title]) groups[p.title] = [];
+      groups[p.title].push(i);
     });
+    var filter = "all";
+    box.innerHTML =
+      '<div class="puzzle-overview"><div><div class="puzzle-eyebrow">今日谜题</div>' +
+      '<h3>' + esc(daily.title) + '</h3><p class="dim">白方一步将杀</p></div>' +
+      '<button class="btn primary" data-puzzle="' + PUZZLES.indexOf(daily) + '">开始今日谜题</button></div>' +
+      '<div class="puzzle-progress"><span>已完成 ' + completed + ' / ' + PUZZLES.length +
+      '</span><span>连续 ' + streakNow + ' 天 · 最佳 ' + (streak.best || 0) + ' 天</span>' +
+      '<progress value="' + completed + '" max="' + PUZZLES.length + '" aria-label="题库完成进度"></progress></div>' +
+      '<div class="puzzle-toolbar"><h3>按主题练习</h3><div class="puzzle-filters" aria-label="筛选题目">' +
+      '<button class="btn" data-filter="all" aria-pressed="true">全部</button>' +
+      '<button class="btn" data-filter="todo" aria-pressed="false">未完成</button>' +
+      '<button class="btn" data-filter="done" aria-pressed="false">已完成</button></div></div>' +
+      '<div class="puzzle-groups"></div>';
+    var groupBox = box.querySelector(".puzzle-groups");
+    function renderGroups() {
+      groupBox.innerHTML = Object.keys(groups).map(function (title, groupIndex) {
+        var ids = groups[title];
+        var visible = ids.filter(function (i) {
+          return filter === "all" || (filter === "done" ? solved.indexOf(i) >= 0 : solved.indexOf(i) < 0);
+        });
+        if (!visible.length) return "";
+        var done = ids.filter(function (i) { return solved.indexOf(i) >= 0; }).length;
+        return '<details class="puzzle-group"' + (groupIndex === 0 || filter !== "all" ? " open" : "") + '>' +
+          '<summary><span class="puzzle-group-icon">' + icon("puzzle") + '</span><span class="puzzle-group-name">' +
+          esc(title) + '<small>难度 ' + PUZZLES[ids[0]].level + ' · 白方一步将杀</small></span>' +
+          '<span class="puzzle-count">' + done + ' / ' + ids.length + '</span></summary>' +
+          '<div class="puzzle-numbers">' + visible.map(function (i) {
+            var doneClass = solved.indexOf(i) >= 0 ? " is-solved" : "";
+            return '<button class="puzzle-number' + doneClass + '" data-puzzle="' + i +
+              '" aria-label="第 ' + (i + 1) + ' 题' + (doneClass ? "，已完成" : "") + '">' +
+              (doneClass ? "✓ " : "") + (i + 1) + '</button>';
+          }).join("") + '</div></details>';
+      }).join("") || '<p class="dim">暂无符合条件的题目</p>';
+    }
+    renderGroups();
+    UI.qsa("[data-filter]", box).forEach(function (b) {
+      b.addEventListener("click", function () {
+        filter = b.getAttribute("data-filter");
+        UI.qsa("[data-filter]", box).forEach(function (other) {
+          other.setAttribute("aria-pressed", String(other === b));
+        });
+        renderGroups();
+      });
+    });
+    box.onclick = function (event) {
+      var b = event.target.closest("[data-puzzle]");
+      if (b && box.contains(b)) startPuzzle(Number(b.getAttribute("data-puzzle")));
+    };
     hydrate();
   }
 
