@@ -4,6 +4,9 @@
 
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  uid TEXT UNIQUE,
+  show_online INTEGER NOT NULL DEFAULT 1,
+  member_until INTEGER,
   username TEXT NOT NULL,
   username_lower TEXT NOT NULL UNIQUE,
   nickname TEXT NOT NULL,
@@ -171,3 +174,11 @@ CREATE TABLE IF NOT EXISTS moderation_flags (id INTEGER PRIMARY KEY AUTOINCREMEN
 -- settings.ai_review_config: admin AI review provider config (developer-only, key never returned in plaintext)
 ALTER TABLE reports ADD COLUMN ai_review TEXT;
 ALTER TABLE reports ADD COLUMN ai_review_at INTEGER;
+
+CREATE TABLE IF NOT EXISTS dms (id INTEGER PRIMARY KEY AUTOINCREMENT, from_id INTEGER NOT NULL, to_id INTEGER NOT NULL, body TEXT NOT NULL, is_read INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS announcements (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS elo_history (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, elo INTEGER NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_elo_history_user_time ON elo_history(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_ip_events_lookup ON ip_events(ip, action, created_at);
+CREATE INDEX IF NOT EXISTS idx_dms_pair_time ON dms(from_id, to_id, created_at);

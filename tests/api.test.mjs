@@ -112,7 +112,8 @@ function fakeDb() {
           return u ? { username_lower: u.username_lower } : null;
         }
         if (sql.includes("FROM rooms WHERE code")) {
-          return rooms.find((r) => r.code === args[0]) || null;
+          const row = rooms.find((r) => r.code === args[0]);
+          return row ? { ...row } : null;
         }
         if (sql.includes("AS users")) {
           return {
@@ -230,7 +231,7 @@ function fakeDb() {
         }
         if (sql.startsWith("INSERT INTO user_data")) {
           data.set(args[0], { data: args[1], version: args[2], updated_at: args[3] });
-          return { meta: {} };
+          return { meta: { changes: 1 } };
         }
         if (sql.startsWith("INSERT INTO login_guard")) {
           guard.set(args[0], { fails: args[1], locked_until: args[2] });
@@ -248,22 +249,37 @@ function fakeDb() {
           rooms.push(row);
           return { meta: { last_row_id: row.id } };
         }
+        if (sql.startsWith("UPDATE rooms SET elo_applied = 2")) {
+          const row = rooms.find((r) => r.id === args[0]);
+          if (!row || row.elo_applied || row.status !== "finished") return { meta: { changes: 0 } };
+          row.elo_applied = 2;
+          return { meta: { changes: 1 } };
+        }
         if (sql.startsWith("UPDATE rooms SET elo_applied = 1")) {
           const row = rooms.find((r) => r.id === args[0]);
-          if (!row || row.elo_applied) return { meta: { changes: 0 } };
-          row.elo_applied = 1;
+          if (!row || row.elo_applied !== 2) return { meta: { changes: 0 } };
+          row.elo_applied = sql.includes("= 2") ? 2 : 1;
           return { meta: { changes: 1 } };
         }
         if (sql.startsWith("UPDATE rooms SET")) {
           const cols = ["white_id","black_id","white_name","black_name","fen","moves","turn","status","result","reason","draw_offer_by","white_ms","black_ms","last_move_at","rematch_code","updated_at","version","elo_applied"];
-          const row = rooms.find((r) => r.id === args[args.length - 1]);
-          cols.forEach((c, i) => { row[c] = args[i]; });
-          return { meta: {} };
+          const row = rooms.find((r) => r.id === args[args.length - 2]);
+          if (!row || row.version !== args[args.length - 1]) return { meta: { changes: 0 } };
+          cols.slice(0, -1).forEach((c, i) => { row[c] = args[i]; });
+          return { meta: { changes: 1 } };
         }
         if (sql.startsWith("UPDATE users SET salt")) {
           const u = users.find((x) => x.id === args[3]);
           if (u) { u.salt = args[0]; u.pass_hash = args[1]; u.iterations = args[2]; }
           return { meta: {} };
+        }
+        if (sql.startsWith("UPDATE users SET elo = elo +")) {
+          const room = rooms.find((r) => r.id === args[5]);
+          const u = users.find((x) => x.id === args[4]);
+          if (u && room?.elo_applied === 2) {
+            u.elo += args[0]; u.online_games++; u.online_wins += args[1]; u.online_draws += args[2]; u.online_losses += args[3];
+          }
+          return { meta: { changes: u && room?.elo_applied === 2 ? 1 : 0 } };
         }
         if (sql.startsWith("UPDATE users SET elo")) {
           const u = users.find((x) => x.id === args[4]);
@@ -522,7 +538,7 @@ function fakeDb() {
     };
     return stmt;
   }
-  return { prepare, _users: users, _rooms: rooms, _creditLog: creditLog, _flags: flags, _reports: reports, _settings: settings, _messages: messages };
+  return { prepare, async batch(stmts) { const out = []; for (const stmt of stmts) out.push(await stmt.run()); return out; }, _users: users, _rooms: rooms, _creditLog: creditLog, _flags: flags, _reports: reports, _settings: settings, _messages: messages };
 }
 
 function call(db, method, path, body, token) {
@@ -1102,4 +1118,13 @@ test("report ai pre-review: auto on submit, manual, timeline, export", async () 
   const creditExp = await call(db, "GET", "/api/admin/export?type=credit", undefined, admin.body.token);
   assert.ok(creditExp.body.rows.some((r) => r.username === "ptarget" && r.delta === -5));
   assert.equal((await call(db, "GET", "/api/admin/export?type=users", undefined, reporter.body.token)).status, 403);
+});
+
+test("management login rejects ordinary accounts before creating a session", async () => {
+  const db = fakeDb();
+  const user = await call(db, "POST", "/api/auth/register", { username: "regular", password: "testpass123" });
+  const denied = await call(db, "POST", "/api/auth/admin-login", { username: "regular", password: "testpass123" });
+  assert.equal(denied.status, 403);
+  const me = await call(db, "GET", "/api/me", undefined, user.body.token);
+  assert.equal(me.status, 200);
 });

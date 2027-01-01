@@ -287,7 +287,7 @@ async function handleRegister(db, request) {
   });
 }
 
-async function handleLogin(db, request) {
+async function handleLogin(db, request, developerOnly = false) {
   const rl = await rateLimit(db, request, "login", 30, 600000);
   if (rl) return fail(429, rl);
   const body = await readJson(request);
@@ -333,6 +333,7 @@ async function handleLogin(db, request) {
     return fail(401, "用户名或密码不正确");
   }
 
+  if (developerOnly && user.role !== "developer") return fail(403, "需要开发者权限");
   if (user.banned && user.ban_until && user.ban_until <= Date.now()) {
     await db.prepare("UPDATE users SET banned = 0, ban_reason = NULL, ban_until = NULL WHERE id = ?")
       .bind(user.id).run();
@@ -407,13 +408,15 @@ async function handlePutData(db, request) {
   }
   const now = Date.now();
   const nextVersion = current.version + 1;
-  await db
-    .prepare(
-      "INSERT INTO user_data (user_id, data, version, updated_at) VALUES (?, ?, ?, ?) " +
-        "ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, version = excluded.version, updated_at = excluded.updated_at"
-    )
-    .bind(user.id, JSON.stringify(body.data), nextVersion, now)
-    .run();
+  const result = await db.prepare(
+    "INSERT INTO user_data (user_id, data, version, updated_at) SELECT ?, ?, ?, ? " +
+    "WHERE ? = 0 OR EXISTS (SELECT 1 FROM user_data WHERE user_id = ? AND version = ?) " +
+    "ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, version = excluded.version, updated_at = excluded.updated_at " +
+    "WHERE user_data.version = ?"
+  ).bind(user.id, JSON.stringify(body.data), nextVersion, now, clientVersion, user.id, clientVersion, clientVersion).run();
+  if (!result.meta?.changes) {
+    return json({ ok: false, error: "云端数据已被其他设备更新", conflict: true, ...await loadData(db, user.id) }, 409);
+  }
   return json({ ok: true, version: nextVersion, updatedAt: now });
 }
 
@@ -496,19 +499,25 @@ async function loadRoom(db, code) {
 
 async function saveRoom(db, row) {
   row.updated_at = Date.now();
-  row.version = (row.version || 0) + 1;
-  await db
+  const oldVersion = row.version;
+  row.version = (oldVersion || 0) + 1;
+  const result = await db
     .prepare(
       "UPDATE rooms SET white_id=?, black_id=?, white_name=?, black_name=?, fen=?, moves=?, turn=?, " +
         "status=?, result=?, reason=?, draw_offer_by=?, white_ms=?, black_ms=?, last_move_at=?, " +
-        "rematch_code=?, updated_at=?, version=?, elo_applied=? WHERE id=?"
+        "rematch_code=?, updated_at=?, version=? WHERE id=? AND version=?"
     )
     .bind(
       row.white_id, row.black_id, row.white_name, row.black_name, row.fen, row.moves, row.turn,
       row.status, row.result, row.reason, row.draw_offer_by, row.white_ms, row.black_ms,
-      row.last_move_at, row.rematch_code, row.updated_at, row.version, row.elo_applied || 0, row.id
+      row.last_move_at, row.rematch_code, row.updated_at, row.version, row.id, oldVersion
     )
     .run();
+  if (!result.meta?.changes) {
+    const err = new Error("局面已更新，请刷新后重试");
+    err.roomConflict = true;
+    throw err;
+  }
 }
 
 async function insertRoom(db, fields) {
@@ -665,6 +674,9 @@ async function handleGetRoom(db, request, code) {
   }
   if (applyClock(row, Date.now()) && row.status === "finished") {
     await finishRoom(db, row);
+  }
+  if (row.status === "finished" && !row.elo_applied) {
+    await applyRoomElo(db, row);
   }
   return json({ ok: true, room: publicRoom(row, user.id) });
 }
@@ -1216,31 +1228,27 @@ async function applyRoomElo(db, row) {
   if (!row.white_id || !row.black_id || !row.result) return;
   const moves = parseMoves(row);
   if (moves.length < 4) { row.elo_applied = 1; return; } // 太短的局不计分，防刷分
-  // 原子抢占结算权，防并发重复结算
-  try {
-    const claim = await db.prepare(
-      "UPDATE rooms SET elo_applied = 1 WHERE id = ? AND COALESCE(elo_applied, 0) = 0"
-    ).bind(row.id).run();
-    if (!claim.meta || !claim.meta.changes) { row.elo_applied = 1; return; }
-  } catch (e) { return; }
-  row.elo_applied = 1;
   const white = await db.prepare("SELECT id, elo, online_games FROM users WHERE id = ?").bind(row.white_id).first();
   const black = await db.prepare("SELECT id, elo, online_games FROM users WHERE id = ?").bind(row.black_id).first();
   if (!white || !black) return;
   const scoreW = row.result === "1-0" ? 1 : row.result === "0-1" ? 0 : 0.5;
   const expectedW = 1 / (1 + Math.pow(10, ((black.elo || 1200) - (white.elo || 1200)) / 400));
-  const kW = (white.online_games || 0) < 30 ? 32 : 16;
-  const kB = (black.online_games || 0) < 30 ? 32 : 16;
-  const deltaW = Math.round(kW * (scoreW - expectedW));
-  const deltaB = Math.round(kB * ((1 - scoreW) - (1 - expectedW)));
-  await db.prepare(
-    "UPDATE users SET elo = ?, online_games = online_games + 1, " +
-    "online_wins = online_wins + ?, online_draws = online_draws + ?, online_losses = online_losses + ? WHERE id = ?"
-  ).bind((white.elo || 1200) + deltaW, scoreW === 1 ? 1 : 0, scoreW === 0.5 ? 1 : 0, scoreW === 0 ? 1 : 0, white.id).run();
-  await db.prepare(
-    "UPDATE users SET elo = ?, online_games = online_games + 1, " +
-    "online_wins = online_wins + ?, online_draws = online_draws + ?, online_losses = online_losses + ? WHERE id = ?"
-  ).bind((black.elo || 1200) + deltaB, scoreW === 0 ? 1 : 0, scoreW === 0.5 ? 1 : 0, scoreW === 1 ? 1 : 0, black.id).run();
+  const deltaW = Math.round(((white.online_games || 0) < 30 ? 32 : 16) * (scoreW - expectedW));
+  const deltaB = Math.round(((black.online_games || 0) < 30 ? 32 : 16) * (expectedW - scoreW));
+  // D1 batch executes as one transaction. The temporary claim is never visible outside it.
+  const update = (id, delta, win, draw, loss) => db.prepare(
+    "UPDATE users SET elo = elo + ?, online_games = online_games + 1, online_wins = online_wins + ?, " +
+    "online_draws = online_draws + ?, online_losses = online_losses + ? WHERE id = ? " +
+    "AND EXISTS (SELECT 1 FROM rooms WHERE id = ? AND elo_applied = 2)"
+  ).bind(delta, win, draw, loss, id, row.id);
+  const result = await db.batch([
+    db.prepare("UPDATE rooms SET elo_applied = 2 WHERE id = ? AND status = 'finished' AND elo_applied = 0").bind(row.id),
+    update(white.id, deltaW, +(scoreW === 1), +(scoreW === 0.5), +(scoreW === 0)),
+    update(black.id, deltaB, +(scoreW === 0), +(scoreW === 0.5), +(scoreW === 1)),
+    db.prepare("UPDATE rooms SET elo_applied = 1 WHERE id = ? AND elo_applied = 2").bind(row.id),
+  ]);
+  if (!result[0].meta?.changes) return;
+  row.elo_applied = 1;
   try {
     await db.prepare("INSERT INTO elo_history (user_id, elo, created_at) VALUES (?, ?, ?), (?, ?, ?)")
       .bind(white.id, (white.elo || 1200) + deltaW, Date.now(),
@@ -1257,8 +1265,8 @@ async function applyRoomElo(db, row) {
 }
 
 async function finishRoom(db, row) {
-  await applyRoomElo(db, row);
   await saveRoom(db, row);
+  await applyRoomElo(db, row);
 }
 
 async function handleLeaderboard(db, request) {
@@ -3211,6 +3219,7 @@ export async function onRequest(context) {
     if (path === "/api/admin/notify" && request.method === "POST") return await handleAdminNotify(env.DB, request);
     if (path === "/api/admin/cleanup" && request.method === "POST") return await handleAdminCleanup(env.DB, request);
     if (path === "/api/auth/register" && request.method === "POST") return await handleRegister(env.DB, request);
+    if (path === "/api/auth/admin-login" && request.method === "POST") return await handleLogin(env.DB, request, true);
     if (path === "/api/auth/login" && request.method === "POST") return await handleLogin(env.DB, request);
     if (path === "/api/auth/logout" && request.method === "POST") return await handleLogout(env.DB, request);
     if (path === "/api/me" && request.method === "GET") return await handleMe(env.DB, request);
@@ -3425,6 +3434,7 @@ export async function onRequest(context) {
     if (adminDeleteRoom && request.method === "DELETE") return await handleAdminDeleteRoom(env.DB, request, adminDeleteRoom[1]);
     return fail(404, "接口不存在");
   } catch (err) {
+    if (err && err.roomConflict) return fail(409, err.message);
     return fail(500, "服务器出错了，稍后再试");
   }
 }
