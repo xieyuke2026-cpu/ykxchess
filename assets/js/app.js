@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.32.2";
+  window.__APP_VERSION = "1.32.3";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -3222,6 +3222,7 @@
       var lastExpiredAt = null;
       var APP_VERSION = window.__APP_VERSION;
       var updateNotified = false;
+      var maintenanceDismissed = false;
       Cloud.onChange(function (state) {
         var newer = state && state.appVersion && (function () {
           var a = String(state.appVersion).split(".").map(Number);
@@ -3246,6 +3247,32 @@
           }
         }
         var banner = document.getElementById("maintenanceBanner");
+        var maintUser = Store.currentUser();
+        var maintExempt = Boolean(Cloud.loggedIn && maintUser && maintUser.role === "developer");
+        var overlay = document.getElementById("maintenanceOverlay");
+        if (state && state.maintenance && !maintExempt && !maintenanceDismissed) {
+          if (!overlay) {
+            overlay = document.createElement("div");
+            overlay.id = "maintenanceOverlay";
+            overlay.className = "maintenance-overlay";
+            overlay.innerHTML = '<div class="maintenance-card"><div class="maintenance-icon">♞</div>' +
+              "<h2>站点维护中</h2><p class=\"maintenance-msg\"></p>" +
+              '<p class="maintenance-sub">联机与账号功能暂时不可用，页面会自动检测恢复。</p>' +
+              '<button type="button" class="btn primary" id="maintenanceLoginBtn">去登录（开发者豁免）</button></div>';
+            document.body.appendChild(overlay);
+            document.getElementById("maintenanceLoginBtn").addEventListener("click", function () {
+              maintenanceDismissed = true;
+              overlay.remove();
+              go("account");
+            });
+          }
+          overlay.querySelector(".maintenance-msg").textContent =
+            (state.maintenanceMessage || "正在维护，请稍后再来。") +
+            (state.maintenanceSchedule ? "（预计 " + new Date(state.maintenanceSchedule.end).toLocaleString() + " 恢复）" : "");
+        } else if (overlay) {
+          overlay.remove();
+        }
+        if (!(state && state.maintenance)) { maintenanceDismissed = false; }
         if (state && state.maintenance) {
           if (!banner) {
             banner = document.createElement("div");

@@ -264,7 +264,7 @@
   /** 启动时恢复会话：拉取云端最新数据合并进本地 */
   function restore() {
     loadMeta();
-    if (!token()) { return Promise.resolve(false); }
+    if (!token()) { return probe().then(function () { return false; }); }
     return probe().then(function (available) {
       if (!available) { return false; }
       return request("/api/me").then(function (data) {
@@ -405,7 +405,7 @@
     api: function (path, method, body) {
       return request(path, { method: method || "GET", body: body });
     },
-    onChange: function (fn) { listeners.push(fn); }
+    onChange: function (fn) { listeners.push(fn); if (state.available !== null) { fn(state); } }
   };
 
   loadMeta();

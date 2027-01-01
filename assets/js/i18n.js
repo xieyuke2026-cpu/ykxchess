@@ -10,6 +10,10 @@
   var ONBOARDED_KEY = "ykx-chess.onboarded";
 
   var DICT = {
+    "站点维护中": "Under maintenance",
+    "联机与账号功能暂时不可用，页面会自动检测恢复。": "Online play and accounts are temporarily unavailable. This page will detect recovery automatically.",
+    "去登录（开发者豁免）": "Sign in (developer exempt)",
+    "正在维护，请稍后再来。": "Maintenance in progress, please come back later.",
     "限时活动进行中": "Limited-time events are live",
     "早鸟 · 邀请好友 · 每日打卡，领会员天数和专属头衔": "Early bird, invite friends, daily check-in — earn membership days and exclusive titles",
     "早鸟 · 社区建议 · 邀请好友 · 每日打卡，领会员天数和专属头衔": "Early bird, community feedback, invite friends, daily check-in — earn membership days and exclusive titles",

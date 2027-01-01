@@ -1262,3 +1262,12 @@ html[data-theme="light"] .home-card { background: rgba(255,252,246,.9); }
   .puzzle-group { min-width: 0; }
   .puzzle-overview h3, .puzzle-eyebrow, .puzzle-overview p { white-space: nowrap; }
 }
+
+.maintenance-overlay { position: fixed; inset: 0; z-index: 400; display: flex; align-items: center; justify-content: center;
+  background: rgba(20,16,12,.72); backdrop-filter: blur(6px); padding: 20px; }
+.maintenance-card { max-width: 420px; width: 100%; text-align: center; background: var(--panel, #fff);
+  color: var(--text, #222); border-radius: 20px; padding: 36px 28px; box-shadow: 0 24px 60px rgba(0,0,0,.35); }
+.maintenance-icon { font-size: 52px; line-height: 1; margin-bottom: 12px; }
+.maintenance-card h2 { margin: 0 0 10px; }
+.maintenance-msg { font-size: 16px; line-height: 1.6; margin: 0 0 8px; word-break: break-word; }
+.maintenance-sub { color: var(--dim, #6b7686); font-size: 13px; line-height: 1.6; margin: 0 0 20px; }
