@@ -8,7 +8,7 @@
 
 <p align="center"><strong>在浏览器里下棋、训练、复盘，和朋友一起变强。</strong><br>Play, train, review, and improve together in your browser.</p>
 
-<p align="center"><a href="https://ykxchess.com"><img src="assets/og.png" alt="ykxchess preview" width="900"></a></p>
+<p align="center"><a href="https://ykxchess.com"><img src="assets/promo-en.png" alt="ykxchess preview" width="900"></a></p>
 
 <p align="center"><a href="https://ykxchess.com">立即开始 · Start playing</a> · <a href="https://github.com/xieyuke2026-cpu/ykxchess/issues">反馈问题 · Report an issue</a></p>
 
