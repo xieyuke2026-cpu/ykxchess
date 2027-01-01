@@ -2193,6 +2193,20 @@ async function ensureActivitySchema(db) {
   activitySchemaReady = true;
 }
 
+let announcementSchemaReady = false;
+async function ensureAnnouncementSchema(db) {
+  if (announcementSchemaReady) return;
+  try { await db.prepare("ALTER TABLE announcements ADD COLUMN image_url TEXT").run(); } catch (e) { /* 已存在或测试假库，忽略 */ }
+  announcementSchemaReady = true;
+}
+function cleanAnnouncementImage(v) {
+  const s = String(v || "").trim().slice(0, 500);
+  if (!s) return null;
+  if (/^https:\/\/[^\s"'<>]+$/.test(s)) return s;
+  if (/^assets\/[A-Za-z0-9._\-/]+$/.test(s) && !s.includes("..")) return s;
+  return null;
+}
+
 async function getActivityConfig(db) {
   const cfg = JSON.parse(JSON.stringify(ACTIVITY_DEFAULTS));
   try {
@@ -3297,7 +3311,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.34.1", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.34.2", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
@@ -3334,15 +3348,17 @@ export async function onRequest(context) {
     if (path === "/api/matchmaking" && request.method === "POST") return await handleMatchmaking(env.DB, request);
     if (path === "/api/leaderboard" && request.method === "GET") return await handleLeaderboard(env.DB, request);
     if (path === "/api/announcements" && request.method === "GET") {
+      await ensureAnnouncementSchema(env.DB);
       const rows = await env.DB.prepare(
-        "SELECT id, kind, title, body, created_at FROM announcements ORDER BY created_at DESC LIMIT 30"
+        "SELECT id, kind, title, body, image_url, created_at FROM announcements ORDER BY created_at DESC LIMIT 30"
       ).all();
       return json({ ok: true, announcements: (rows.results || []).map((r) => ({
-        id: r.id, kind: r.kind, title: r.title, body: r.body, createdAt: r.created_at })) });
+        id: r.id, kind: r.kind, title: r.title, body: r.body, imageUrl: r.image_url || null, createdAt: r.created_at })) });
     }
     if (path === "/api/admin/announcements" && request.method === "POST") {
       const { user, error } = await adminUser(env.DB, request);
       if (error) return error;
+      await ensureAnnouncementSchema(env.DB);
       const body = (await readJson(request)) || {};
       if (body.action === "delete") {
         await env.DB.prepare("DELETE FROM announcements WHERE id = ?").bind(Number(body.id)).run();
@@ -3353,8 +3369,8 @@ export async function onRequest(context) {
       const title = String(body.title || "").trim().slice(0, 100);
       if (!title) return fail(400, "公告标题不能为空");
       await env.DB.prepare(
-        "INSERT INTO announcements (kind, title, body, created_at) VALUES (?, ?, ?, ?)"
-      ).bind(kind, title, String(body.body || "").slice(0, 1000), Date.now()).run();
+        "INSERT INTO announcements (kind, title, body, image_url, created_at) VALUES (?, ?, ?, ?, ?)"
+      ).bind(kind, title, String(body.body || "").slice(0, 1000), cleanAnnouncementImage(body.imageUrl), Date.now()).run();
       await adminLog(env.DB, user.username, "发布公告", kind, title);
       return json({ ok: true });
     }

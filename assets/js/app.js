@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.34.1";
+  window.__APP_VERSION = "1.34.2";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -1802,12 +1802,17 @@
         panel.innerHTML = '<p class="dim">暂无公告。</p>';
         return;
       }
+      var en = Boolean(window.I18n && I18n.lang === "en");
       panel.innerHTML = d.announcements.map(function (a) {
+        var img = a.imageUrl || "";
+        if (en && img.indexOf("promo-zh") >= 0) { img = img.replace("promo-zh", "promo-en"); }
+        if (!en && img.indexOf("promo-en") >= 0) { img = img.replace("promo-en", "promo-zh"); }
         return '<div class="announce-card">' +
+          (img ? '<img class="announce-img" src="' + esc(img) + '" alt="" loading="lazy" onerror="this.style.display=\'none\'" />' : "") +
           '<span class="badge">' + (kinds[a.kind] || "公告") + '</span> ' +
           '<strong>' + esc(a.title) + '</strong> ' +
           '<span class="dim">' + new Date(a.createdAt).toLocaleDateString() + '</span>' +
-          (a.body ? '<p class="dim" style="margin:6px 0 0">' + esc(a.body) + '</p>' : "") +
+          (a.body ? '<p class="dim" style="margin:6px 0 0">' + esc(a.body).replace(/\n/g, "<br />") + '</p>' : "") +
           '</div>';
       }).join("");
     }).catch(function () { panel.innerHTML = '<p class="dim">加载失败。</p>'; });

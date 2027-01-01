@@ -10,6 +10,8 @@
   var ONBOARDED_KEY = "ykx-chess.onboarded";
 
   var DICT = {
+    "版本更新": "Update", "维护通知": "Maintenance", "活动通知": "Event",
+    "暂无公告。": "No announcements yet.", "公告": "Announcement",
     "导入文件太大了（上限 1MB）": "Import file is too large (1MB limit)",
     "允许缩放": "Allow zoom",
     "开启后可使用浏览器缩放。": "Enable browser zoom for accessibility.",

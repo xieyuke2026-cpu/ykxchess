@@ -1161,6 +1161,8 @@ html[data-theme="light"] .home-card { background: rgba(255,252,246,.9); }
 .announce-card { padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px;
   background: var(--elev); margin-bottom: 12px; }
 .announce-card:last-child { margin-bottom: 0; }
+.announce-img { display: block; width: 100%; max-height: 320px; object-fit: cover;
+  border-radius: 10px; margin-bottom: 12px; }
 
 /* 账号下半区卡片 */
 .acct-grid { display: grid; grid-template-columns: 1fr; gap: 14px; margin-top: 16px; }
