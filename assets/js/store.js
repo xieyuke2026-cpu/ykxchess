@@ -56,6 +56,9 @@
   })();
 
   var KEY = "ykx-chess.web.v1";
+  // 首次访问判定：脚本加载时本机是否已有使用痕迹（无障碍引导只给新访客）
+  var HAD_LOCAL_DATA = Boolean(LS.getItem(KEY) || LS.getItem("ykx-chess.lang") ||
+    LS.getItem("ykx-chess.onboarded") || LS.getItem("ykx-chess.cloud.token"));
 
   /* ---------------- SHA-256（纯 JS，兼容 file:// 无 SubtleCrypto 的环境） ---------------- */
 
@@ -158,7 +161,11 @@
     analysisDepth: 6,
     analysisTimeMs: 2000,
     openingHeatEnabled: true,
-    avatarIndex: 0
+    avatarIndex: 0,
+    a11yKeyboard: false,
+    a11yScreenReader: false,
+    a11yHighContrast: false,
+    a11yColorblind: false
   };
 
   // 导入/云快照的数值字段强转，防脏数据进 innerHTML
@@ -175,6 +182,9 @@
     st.analysisDepth = Math.round(num(st.analysisDepth, 6, 1, 30));
     st.analysisTimeMs = Math.round(num(st.analysisTimeMs, 2000, 100, 60000));
     st.avatarIndex = Math.round(num(st.avatarIndex, 0, 0, 99));
+    ["a11yKeyboard", "a11yScreenReader", "a11yHighContrast", "a11yColorblind"].forEach(function (k) {
+      st[k] = st[k] === true;
+    });
     return st;
   }
   function sanitizeStats(stats) {
@@ -288,6 +298,8 @@
     root.setAttribute("data-theme", s.darkMode ? "dark" : "light");
     root.setAttribute("data-board", th.id);
     root.setAttribute("data-motion", s.animationsEnabled ? "on" : "off");
+    root.setAttribute("data-a11y-contrast", s.a11yHighContrast ? "on" : "off");
+    root.setAttribute("data-a11y-colorblind", s.a11yColorblind ? "on" : "off");
     root.style.setProperty("--panel-alpha", String(s.panelOpacity));
     root.style.setProperty("--font-scale", String(s.fontScale));
     root.style.setProperty("--panel-tex-o", s.darkMode ? "0.14" : "0.09");
@@ -301,6 +313,16 @@
     root.style.setProperty("--panel", s.darkMode
       ? hexToRgba("#2a211a", s.panelOpacity)
       : hexToRgba("#ffffff", s.panelOpacity));
+    if (s.a11yHighContrast) {
+      root.style.setProperty("--panel", "#000000");
+      root.style.setProperty("--board-light", "#ffffff");
+      root.style.setProperty("--board-dark", "#5a5a5a");
+      root.style.setProperty("--board-accent", "#ffff00");
+      root.style.setProperty("--tex-board", "none");
+      root.style.setProperty("--tex-panel", "none");
+      root.style.setProperty("--panel-tex-o", "0");
+      root.style.setProperty("--board-tex-o", "0");
+    }
   }
 
   /* ---------------- 账号 ---------------- */
@@ -561,6 +583,7 @@
     AVATAR_CODEPOINTS: AVATAR_CODEPOINTS,
     TIME_OPTIONS: TIME_OPTIONS,
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
+    hadLocalData: HAD_LOCAL_DATA,
     get settings() { return state.settings; },
     get users() { return state.users; },
     get gameLib() { return state.gameLib; },

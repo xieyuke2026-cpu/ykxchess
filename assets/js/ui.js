@@ -103,6 +103,43 @@
     });
   }
 
+  /* ---------------- 无障碍播报 ---------------- */
+
+  var PIECE_NAMES = {
+    zh: { K: "王", Q: "后", R: "车", B: "象", N: "马", P: "兵" },
+    en: { K: "king", Q: "queen", R: "rook", B: "bishop", N: "knight", P: "pawn" }
+  };
+  function a11yLang() { return (window.I18n && window.I18n.lang === "en") ? "en" : "zh"; }
+  function squareName(r, c) { return "abcdefgh".charAt(c) + (8 - r); }
+  function squareLabel(r, c, code, extra) {
+    var en = a11yLang() === "en";
+    var label = squareName(r, c);
+    if (code) {
+      var side = code.charAt(0) === "w" ? (en ? "White " : "白") : (en ? "Black " : "黑");
+      label += en ? ", " + side + PIECE_NAMES.en[code.charAt(1)]
+                  : "，" + side + PIECE_NAMES.zh[code.charAt(1)];
+    } else {
+      label += en ? ", empty" : "，空格";
+    }
+    if (extra) { label += en ? ", " + extra : "，" + extra; }
+    return label;
+  }
+  function announce(msg) {
+    if (!msg) { return; }
+    var live = el("a11yLive");
+    if (!live) {
+      live = document.createElement("div");
+      live.id = "a11yLive";
+      live.className = "sr-only";
+      live.setAttribute("role", "status");
+      live.setAttribute("aria-live", "polite");
+      live.setAttribute("aria-atomic", "true");
+      document.body.appendChild(live);
+    }
+    live.textContent = "";
+    setTimeout(function () { live.textContent = String(msg); }, 30);
+  }
+
   /* ---------------- 棋盘 ---------------- */
 
   var boardCtx = null;
@@ -177,12 +214,18 @@
       var ring = document.createElement("div");
       ring.className = "ring";
       ring.style.display = "none";
+      var badge = document.createElement("span");
+      badge.className = "cb-badge";
+      badge.setAttribute("aria-hidden", "true");
+      badge.style.display = "none";
+      sq.setAttribute("role", "gridcell");
       sq.appendChild(img);
+      sq.appendChild(badge);
       sq.appendChild(ovl);
       sq.appendChild(dot);
       sq.appendChild(ring);
       container.appendChild(sq);
-      cells.push({ sq: sq, img: img, dot: dot, ring: ring, cls: "", code: null, src: "" });
+      cells.push({ sq: sq, img: img, dot: dot, ring: ring, badge: badge, cls: "", code: null, src: "", label: "" });
     }
     container._ykxCells = cells;
     return cells;
@@ -198,6 +241,9 @@
     if (!cells || cells.length !== 64 || cells[0].sq.parentNode !== container) {
       cells = buildSquares(container);
     }
+    var a11y = o.a11y || {};
+    container.setAttribute("role", "grid");
+    container.setAttribute("aria-label", a11yLang() === "en" ? "Chess board" : "国际象棋棋盘");
     var targetSet = {};
     (o.targets || []).forEach(function (t) {
       if (t) { targetSet[t.r + "," + t.c] = true; }
@@ -223,6 +269,8 @@
         if (o.dragFrom && o.dragFrom.r === r && o.dragFrom.c === c) { cls.push("drag-src"); }
         if (isTarget) { cls.push("target"); }
         if (isTarget && code) { cls.push("capture"); }
+        var isFocus = !!(o.focusSq && o.focusSq.r === r && o.focusSq.c === c);
+        if (isFocus && a11y.keyboard) { cls.push("kb-focus"); }
         var clsStr = cls.join(" ");
         if (cell.cls !== clsStr) { cell.sq.className = clsStr; cell.cls = clsStr; }
         if (cell.sq.getAttribute("data-r") !== String(r)) { cell.sq.setAttribute("data-r", r); }
@@ -243,6 +291,28 @@
             cell.img.style.display = "";
           } else {
             cell.img.style.display = "none";
+          }
+        }
+        var extra = [];
+        var en = a11yLang() === "en";
+        if (o.selected && o.selected.r === r && o.selected.c === c) { extra.push(en ? "selected" : "已选中"); }
+        if (isTarget) { extra.push(code ? (en ? "can capture" : "可吃子") : (en ? "can move here" : "可落子")); }
+        if (o.check && o.check.r === r && o.check.c === c) { extra.push(en ? "in check" : "被将军"); }
+        var label = squareLabel(r, c, code, extra.join(en ? ", " : "，"));
+        if (cell.label !== label) { cell.sq.setAttribute("aria-label", label); cell.label = label; }
+        cell.sq.setAttribute("aria-selected", String(!!(o.selected && o.selected.r === r && o.selected.c === c)));
+        if (a11y.keyboard || a11y.screenReader) {
+          cell.sq.setAttribute("tabindex", isFocus ? "0" : "-1");
+        } else {
+          cell.sq.removeAttribute("tabindex");
+        }
+        var showBadge = !!(a11y.colorblind && code);
+        if (cell.badgeOn !== showBadge || (showBadge && cell.badgeCode !== code)) {
+          cell.badgeOn = showBadge; cell.badgeCode = code;
+          cell.badge.style.display = showBadge ? "" : "none";
+          if (showBadge) {
+            cell.badge.textContent = code.charAt(1);
+            cell.badge.className = "cb-badge " + (code.charAt(0) === "w" ? "cb-w" : "cb-b");
           }
         }
         var showDot = isTarget && !code;
@@ -520,6 +590,9 @@
     closeModal: closeModal,
     confirm: confirm,
     mountBoard: mountBoard,
+    announce: announce,
+    squareLabel: squareLabel,
+    squareName: squareName,
     setDragging: setDragging,
     paintBoard: paintBoard,
     paintCoords: paintCoords,

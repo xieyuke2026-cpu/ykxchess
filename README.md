@@ -32,6 +32,7 @@ ykxchess 是一个面向棋手和学习者的国际象棋网页应用。你可�
 - Web Push 站内通知
 - 中文 / English 双语界面
 - PWA 支持，可安装到桌面或主屏幕
+- 无障碍：键盘操作、读屏播报、大字体、高对比主题与色盲友好棋子
 - FEN / PGN 导入与导出
 - 深色主题、棋盘材质、棋子套装和个性化设置
 
@@ -130,6 +131,7 @@ It is **vibe-coded by a middle schooler**. The project stays curious, experiment
 - A community credit and moderation system
 - Web Push notifications
 - Chinese / English interface
+- Accessibility: keyboard control, screen-reader announcements, large text, high-contrast theme and colorblind-friendly pieces
 - PWA support for installing on desktop or mobile home screens
 - FEN / PGN import and export
 - Dark theme, board materials, piece sets, and personal settings

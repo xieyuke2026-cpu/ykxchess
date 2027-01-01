@@ -10,6 +10,13 @@
   var ONBOARDED_KEY = "ykx-chess.onboarded";
 
   var DICT = {
+    "无障碍": "Accessibility", "无障碍服务": "Accessibility options",
+    "键盘操作": "Keyboard control", "方向键移动焦点，回车选子落子，Esc 取消": "Arrow keys move focus, Enter selects and moves, Esc cancels",
+    "读屏播报": "Screen reader announcements", "棋盘格子标签与走法、将军、结果播报": "Square labels plus move, check and result announcements",
+    "高对比主题": "High contrast theme", "黑底黄字与强对比边框": "Black background, yellow text, strong borders",
+    "色盲友好棋子": "Colorblind-friendly pieces", "白子圆底、黑子方底加字母角标": "Round badges for White, square badges for Black, with letter marks",
+    "大字体": "Large text", "标准": "Standard", "大号": "Large", "特大": "Extra large",
+    "键盘：先点棋盘或用 Tab 聚焦格子，方向键移动，回车/空格选子与落子。": "Keyboard: click the board or Tab to a square, use arrow keys, Enter/Space to select and move.",
     "版本更新": "Update", "维护通知": "Maintenance", "活动通知": "Event",
     "暂无公告。": "No announcements yet.", "公告": "Announcement",
     "导入文件太大了（上限 1MB）": "Import file is too large (1MB limit)",

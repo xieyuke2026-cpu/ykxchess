@@ -208,7 +208,7 @@ function publicUser(row) {
    不报错以兼容旧客户端。服务端权威数据（联机 ELO/会员/信誉等）不在快照内。 */
 const SNAPSHOT_THEMES = ["wood", "marble", "leather", "midnight", "classic"];
 const SNAPSHOT_PIECE_SETS = ["chessnut", "rhosgfx", "fantasy", "kiwensuwi", "celtic", "spatial", "firi"];
-const SNAPSHOT_BOOL_SETTINGS = ["darkMode", "animationsEnabled", "soundEnabled", "showLegalMoves", "showCoords", "showThinkingBar", "boardFlip", "openingHeatEnabled"];
+const SNAPSHOT_BOOL_SETTINGS = ["darkMode", "animationsEnabled", "soundEnabled", "showLegalMoves", "showCoords", "showThinkingBar", "boardFlip", "openingHeatEnabled", "a11yKeyboard", "a11yScreenReader", "a11yHighContrast", "a11yColorblind"];
 const SNAPSHOT_NUM_SETTINGS = { panelOpacity: [0.3, 1], fontScale: [0.7, 1.6], difficulty: [0, 4], timeMinutes: [0, 180], analysisDepth: [1, 30], analysisTimeMs: [100, 60000], avatarIndex: [0, 99] };
 const LESSON_ID_RE = /^lesson-([1-9]|1[0-9]|20)$/;
 
@@ -3553,7 +3553,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.35.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
+    return json({ ok: true, service: "ykx-chess", version: "1.36.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
   }
   if (path === "/api/config" && request.method === "GET") {
     return json({ ok: true, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });

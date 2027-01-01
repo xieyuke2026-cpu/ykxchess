@@ -646,7 +646,7 @@ test("cloud snapshot whitelist strips unknown keys and clamps values", async () 
   for (let i = 0; i < 900; i++) heat["fen" + i] = 5;
   const put = await call(db, "PUT", "/api/data", {
     data: {
-      settings: { theme: "wood", darkMode: true, difficulty: 99, evil: "<script>", panelOpacity: 5 },
+      settings: { theme: "wood", darkMode: true, difficulty: 99, evil: "<script>", panelOpacity: 5, a11yKeyboard: true, a11yScreenReader: "yes", a11yHighContrast: true, a11yColorblind: false, fontScale: 9 },
       profile: { nickname: "n".repeat(100), elo: 999999, avatarIndex: -3, stats: { games: -1, wins: 3 }, role: "developer", member: true },
       gameLib: Array.from({ length: 100 }, (_, i) => ({ id: "g" + i, pgn: i === 0 ? "x".repeat(30000) : "1. e4 e5", moves: 5, hack: 1 })),
       heat,
@@ -662,6 +662,11 @@ test("cloud snapshot whitelist strips unknown keys and clamps values", async () 
   assert.equal(d.settings.difficulty, 4);
   assert.equal(d.settings.panelOpacity, 1);
   assert.equal(d.settings.evil, undefined);
+  assert.equal(d.settings.a11yKeyboard, true);
+  assert.equal(d.settings.a11yScreenReader, undefined);
+  assert.equal(d.settings.a11yHighContrast, true);
+  assert.equal(d.settings.a11yColorblind, false);
+  assert.equal(d.settings.fontScale, 1.6);
   assert.equal(d.profile.elo, 4000);
   assert.equal(d.profile.nickname.length, 32);
   assert.equal(d.profile.role, undefined);
