@@ -1,98 +1,177 @@
-# ykx-chess
+# ykxchess
 
-[![CI](https://github.com/xieyuke2026-cpu/ykxchess/actions/workflows/ci.yml/badge.svg)](https://github.com/xieyuke2026-cpu/ykxchess/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+<p align="center">
+  <a href="https://ykxchess.com"><img src="https://img.shields.io/badge/Play%20online-ykxchess.com-2f6fed?style=for-the-badge" alt="Play ykxchess online"></a>
+  <a href="https://github.com/xieyuke2026-cpu/ykxchess/releases"><img src="https://img.shields.io/github/v/release/xieyuke2026-cpu/ykxchess?display_name=tag&style=for-the-badge&color=7b61ff" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-f0b429?style=for-the-badge" alt="MIT License"></a>
+</p>
 
-**ykx-chess** 是一个国际象棋网页应用，带自研引擎。没有构建步骤、没有第三方 JS 依赖：打开网页就能下棋，所有对局计算都在你的浏览器本地完成；部署到 Cloudflare 时带一个可选后端（Pages Functions + D1），账号、战绩与对局库可同步到云端，连不上后端时自动回退本地账号。
+<p align="center"><strong>在浏览器里下棋、训练、复盘，和朋友一起变强。</strong><br>Play, train, review, and improve together in your browser.</p>
 
-**在线游玩：** https://ykxchess.com/（正式域名；后端 https://ykx-chess.pages.dev/ ，部署说明见 [DEPLOY.md](DEPLOY.md)）
+<p align="center"><a href="https://ykxchess.com"><img src="assets/og.png" alt="ykxchess preview" width="900"></a></p>
 
-> A dependency-free, browser-based chess app with a self-built engine and
-> a self-trained NNUE evaluation: play vs AI (5 levels) or a friend, train
-> basic endgames, solve daily puzzles with streaks, review games with
-> engine analysis, and import/export FEN & PGN. Online play, friends,
-> messages, limited-time events and a credit-score moderation system
-> included. Everything runs locally.
+<p align="center"><a href="https://ykxchess.com">立即开始 · Start playing</a> · <a href="https://github.com/xieyuke2026-cpu/ykxchess/issues">反馈问题 · Report an issue</a></p>
 
-## 功能
+## 中文
 
-- **人机对战**：先在设置页选好再进入对局；五档难度（入门 / 简单 / 普通 / 困难 / 大师），可执白、执黑或随机，可选时限（不限时 / 3 / 5 / 10 / 15 / 30 分钟）
-- **双人对战**：同屏轮流走子
-- **中文 / English 双语**：首次进入先选语言，再可选注册；设置里可切换
-- **联机对战**：邀请码房间 / 公开大厅 / 自动匹配真人对弈（需云端账号），服务器校验走子，支持棋钟、认输、求和、再来一局、房间聊天（带审查）与观战
-- **联机 ELO 与会员**：总榜/日榜/周榜、会员申请（前 5%）与开发者审批、定时会员，会员/开发者专属标识与更高上限
-- **好友与私聊**：搜索用户（用户名/昵称/UID）添加好友、发起对战/聊天/举报，在线状态可隐藏，好友上线推送；私信收件箱显示会话与未读数
-- **公告页**：版本更新、维护通知、活动通知与反馈方式
-- **活动与头衔**：早鸟、社区意见、邀请好友、每日打卡等限时活动领会员天数与专属头衔，头衔可装备/拆卸并在排行榜、好友与搜索中显示；注册时可填写邀请人 UID
-- **信誉系统**：账号页显示信誉分与扣分记录，违规扣分并按阶梯警告/封禁，申诉渠道公开在账号页；管理后台可回放完整对局，异常检测与新举报可自动 AI 评审/预审，支持标记批量处理、用户全景时间线与数据导出（AI 建议仅供参考，处理由管理员确认）
-- **通知中心**：封禁/禁言/会员变动等站内通知 + Web Push 推送，维护模式与定时维护（前端自动提示）
-- **残局训练**：单后对单王（KQK）、单车对单王（KRK）、双象对单王（KBBK），引擎以最优走法应招
-- **自研引擎**：Negamax + Alpha-Beta 剪枝、迭代加深、换位表、空着裁剪、LMR、杀手/历史启发、PeSTO 风格评估、开局库、残局知识，运行在 Web Worker 里不阻塞界面。算法细节见 [docs/ai-algorithm.md](docs/ai-algorithm.md)
-- **NNUE 评估**：自研训练的神经网络评估（768→512→64→32→1，int8 量化权重约 0.4MB，选用时才下载），对局设置里可与 PeSTO 经典评估切换；登录后可用，普通用户每日 2 局、会员每日 5 局
-- **局面面板**：实时评估条与五维度评分（子力 / 位置 / 兵结构 / 王安全 / 主动权）、开局识别
-- **复盘**：逐步回看任意一步，引擎逐着评分并分类（好着 / 错着 / 漏着等）
-- **AI 测试台**：FEN 装载、自定义深度/时限搜索、perft 自测、引擎自我对弈、对局库
-- **FEN / PGN**：导入导出，PGN 可直接粘贴导入复盘
-- **账号与战绩**：注册/登录（用户名支持中英文、数字、下划线与连字符）、ELO、胜负统计、对局库自动存档；云端部署时同步到 D1 数据库，换设备登录即可恢复，离线自动回退本地。账号带角色标识（`users.role`），开发者账号在账号页显示「开发者」徽标，角色只能在数据库里修改
-- **外观**：深色沉浸主题、宽屏常驻导航、5 种棋盘材质、7 套棋子、头像选择、字号与面板透明度
-- **单文件版**：[ykx-chess.html](ykx-chess.html) 是零依赖单文件版本，下载后双击即可离线游玩
+### 关于
 
-终局判定完整：将杀、逼和、子力不足、50 步规则、三次重复局面、超时。
+ykxchess 是一个面向棋手和学习者的国际象棋网页应用。你可以和 AI 对弈、挑战每日谜题、训练残局、复盘棋局，也可以登录后和朋友在线对战。
 
-## 快速开始
+这是一个由中学生 vibe-coded 的独立项目。它保持好奇、持续实验，也欢迎每一条认真、有建设性的反馈。
 
-直接打开在线版即可。本地运行：
+### 特性
+
+- 自研国际象棋引擎与自训练 NNUE 评估
+- 人机对战、同屏对战和在线联机对战
+- 每日谜题、谜题连胜与主题题库
+- 残局训练、局面评估和逐步复盘
+- 活动、签到、头衔与排行榜
+- 信誉系统和社区管理
+- Web Push 站内通知
+- 中文 / English 双语界面
+- PWA 支持，可安装到桌面或主屏幕
+- FEN / PGN 导入与导出
+- 深色主题、棋盘材质、棋子套装和个性化设置
+
+### 快速开始
+
+直接打开在线版本即可开始：
+
+**[https://ykxchess.com](https://ykxchess.com)**
+
+本地运行：
 
 ```bash
 git clone https://github.com/xieyuke2026-cpu/ykxchess.git
 cd ykxchess
-npm start          # 零依赖静态服务器，默认 http://localhost:8787/
+npm start
 ```
 
-也可以用任意静态服务器托管仓库根目录，或直接双击 `index.html`（`file://` 下同样可用，引擎自动回退主线程计算）。
+然后访问 `http://localhost:8787/`。开发工具需要 Node.js 18 或更高版本。
 
-## 开发
+### 部署
 
-需要 Node.js ≥ 18（仅用于测试与工具脚本，网页本身不需要）。
+ykxchess 的前端可以部署到任意静态托管服务。在线账号、对战和云同步功能使用 Cloudflare Pages Functions 与 D1。
+
+完整部署步骤见 [DEPLOY.md](DEPLOY.md)。正式站点是 [ykxchess.com](https://ykxchess.com)。
+
+### 开发检查
 
 ```bash
-npm test           # 引擎与后端接口测试（perft / FEN / SAN / PGN / 搜索 / 账号同步）
-npm run build      # 重新生成 content.js
-npm run check      # 仓库完整性检查（引用文件、素材、旧名残留）
+npm test
+npm run build
+npm run check
 ```
 
-改算法文档（`docs/ai-algorithm.md`）后，记得跑 `npm run build` 同步生成文件，CI 会检查是否同步。
+算法说明见 [docs/ai-algorithm.md](docs/ai-algorithm.md)，整体架构见 [docs/architecture.md](docs/architecture.md)。
 
-目录结构与模块说明见 [docs/architecture.md](docs/architecture.md)，参与方式见 [CONTRIBUTING.md](CONTRIBUTING.md)，版本变化见 [CHANGELOG.md](CHANGELOG.md)。
+### 技术栈
 
-## 项目结构
+- HTML、CSS、JavaScript
+- 浏览器 Web Worker
+- Cloudflare Pages Functions
+- Cloudflare D1
+- Service Worker 与 Web App Manifest
+- Node.js 工具脚本与测试
 
-```
-index.html              网页版入口
-ykx-chess.html          单文件离线版
-assets/
-  css/app.css           样式
-  js/app.js             应用主逻辑（页面 / 对局 / 设置 / 账号）
-  js/engine.js          自研引擎（唯一真值来源）
-  js/engine-client.js   Worker 客户端（失败时回退主线程）
-  js/store.js           设置 / 账号 / 对局库（本地优先）
-  js/cloud.js           云端账号与数据同步（连不上后端时回退本地）
-  js/i18n.js            中英双语（首次选语言，英文模式自动翻译界面）
-  js/ui.js              棋盘绘制与通用 UI 工具
-  js/icons.js           Lucide 图标（内联 SVG）
-  js/content.js         生成文件：算法文档嵌入
-  pieces/ avatars/ textures/ fonts/   素材（授权见 ATTRIBUTIONS.md）
-docs/                   算法说明与架构文档
-tools/                  构建 / 检查 / 本地服务器脚本
-functions/api/          后端接口（Cloudflare Pages Functions，含聊天违禁词表）
-db/schema.sql           D1 表结构
+### 项目结构
+
+```text
+index.html              网页入口
+ykx-chess.html          单文件离线版本
+assets/css/app.css      页面样式
+assets/js/app.js        页面与对局逻辑
+assets/js/engine.js     国际象棋引擎
+assets/js/cloud.js      账号与云端同步
+assets/js/i18n.js       中英双语词典
+assets/js/ui.js         棋盘与通用界面
+functions/api/          Cloudflare Pages Functions 接口
+db/schema.sql           Cloudflare D1 数据表
+docs/                   算法与架构文档
 tests/                  引擎与接口测试
+tools/                  构建、检查和本地开发工具
 ```
 
-## 许可证
+### 参与贡献
 
-代码采用 [MIT 许可证](LICENSE)。棋子、头像、贴图、字体与图标等第三方素材保留各自的自由授权（Apache-2.0 / MIT / CC0 / CC BY / CC BY-SA / OFL / ISC），逐项出处与协议见 [ATTRIBUTIONS.md](ATTRIBUTIONS.md)。
+欢迎通过 GitHub Issues 提交建议、报告问题或分享棋局。开始前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
 
-## 作者
+### 安全问题
 
-y=kx（[@xieyuke2026-cpu](https://github.com/xieyuke2026-cpu)）
+请不要在公开 Issue 中发布敏感安全信息。处理方式见 [SECURITY.md](SECURITY.md)。
+
+### 许可证
+
+代码采用 [MIT License](LICENSE)。棋子、头像、贴图、字体与图标等素材的授权信息见 [ATTRIBUTIONS.md](ATTRIBUTIONS.md)。
+
+### 联系方式
+
+- GitHub Issues：[https://github.com/xieyuke2026-cpu/ykxchess/issues](https://github.com/xieyuke2026-cpu/ykxchess/issues)
+- Email：ykxstudio@muse.ai
+
+## English
+
+### About
+
+ykxchess is a browser-based chess app for playing, learning, and reviewing. Play against the AI, solve daily puzzles, practice endgames, review games, or sign in to play online with friends.
+
+It is **vibe-coded by a middle schooler**. The project stays curious, experimental, and open to thoughtful feedback from the chess community.
+
+### Features
+
+- A self-developed chess engine with a self-trained NNUE evaluation
+- AI games, local two-player games, and online matches
+- Daily puzzles, puzzle streaks, and themed puzzle collections
+- Endgame practice, position evaluation, and move-by-move review
+- Events, check-ins, titles, and leaderboards
+- A community credit and moderation system
+- Web Push notifications
+- Chinese / English interface
+- PWA support for installing on desktop or mobile home screens
+- FEN / PGN import and export
+- Dark theme, board materials, piece sets, and personal settings
+
+### Quick start
+
+Play online at **[https://ykxchess.com](https://ykxchess.com)**.
+
+To run locally:
+
+```bash
+git clone https://github.com/xieyuke2026-cpu/ykxchess.git
+cd ykxchess
+npm start
+```
+
+Open `http://localhost:8787/`. Node.js 18 or newer is required for development tools.
+
+### Deployment
+
+The frontend can be hosted on any static hosting service. Online accounts, matches, and cloud sync use Cloudflare Pages Functions and D1.
+
+See [DEPLOY.md](DEPLOY.md) for the deployment guide. The official site is [ykxchess.com](https://ykxchess.com).
+
+### Development checks
+
+```bash
+npm test
+npm run build
+npm run check
+```
+
+Read [docs/ai-algorithm.md](docs/ai-algorithm.md) for the engine notes and [docs/architecture.md](docs/architecture.md) for the project architecture.
+
+### Tech stack
+
+HTML, CSS, JavaScript, browser Web Workers, Cloudflare Pages Functions, Cloudflare D1, Service Worker, Web App Manifest, and Node.js tooling.
+
+### Contributing and contact
+
+Please use [GitHub Issues](https://github.com/xieyuke2026-cpu/ykxchess/issues) for ideas, bug reports, or chess feedback. Read [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [SECURITY.md](SECURITY.md) first.
+
+For private questions, email **ykxstudio@muse.ai**.
+
+### License
+
+The code is released under the [MIT License](LICENSE). Third-party asset credits and licenses are listed in [ATTRIBUTIONS.md](ATTRIBUTIONS.md).

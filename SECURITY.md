@@ -1,18 +1,33 @@
-# 安全策略
+# 安全策略 · Security Policy
 
-## 报告漏洞
+安全问题请认真对待。感谢你帮助保护 ykxchess 及其用户。
 
-如果你发现安全问题（账号越权、数据泄露、绕过封禁/审查等），
-请**不要**直接开公开 Issue。优先用 GitHub 的私密漏洞报告：
-仓库页 Security → Report a vulnerability。
+Security reports are taken seriously. Thank you for helping protect ykxchess and its users.
 
-请附上复现步骤与影响范围。维护者会尽快确认并修复，
-修复上线后会在 CHANGELOG 里致谢（除非你希望匿名）。
+## 报告漏洞 · Reporting a vulnerability
 
-## 范围说明
+请不要在公开 Issue 中发布尚未修复的漏洞、账号信息、令牌或其他敏感数据。
 
-- 本站后端跑在 Cloudflare Pages Functions + D1，密码 PBKDF2-SHA256
-  加盐存储，会话 token 只存哈希。
-- 忘记密码没有找回通道（未绑邮箱/手机），这不是漏洞。
-- 聊天违禁词表是尽力而为的过滤，绕过单个词不算安全漏洞，
-  但批量刷屏/绕过限流的方法欢迎报告。
+Please do not post unpatched vulnerabilities, account information, tokens, or other sensitive data in a public Issue.
+
+优先使用 GitHub 的私密漏洞报告功能。如果不方便使用，请发送邮件至 **ykxstudio@muse.ai**，并尽量包含：
+
+Use GitHub’s private vulnerability reporting when available. If that is not convenient, email **ykxstudio@muse.ai** and include, when possible:
+
+- 影响范围 · affected area
+- 复现步骤 · reproduction steps
+- 预期行为与实际行为 · expected and actual behavior
+- 影响评估 · impact assessment
+- 可用的修复建议 · suggested fix, if available
+
+我们会确认收到报告，并在调查完成后回复处理进展。请不要在问题修复前公开披露细节。
+
+We will acknowledge the report and follow up as we investigate. Please allow time for a fix before public disclosure.
+
+## 常规问题 · General issues
+
+普通 Bug、功能建议和使用问题请使用 [GitHub Issues](https://github.com/xieyuke2026-cpu/ykxchess/issues)。
+
+For ordinary bugs, feature requests, and usage questions, use [GitHub Issues](https://github.com/xieyuke2026-cpu/ykxchess/issues).
+
+项目地址 · Project site: [https://ykxchess.com](https://ykxchess.com)
