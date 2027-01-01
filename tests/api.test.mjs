@@ -1,6 +1,7 @@
 // 后端接口测试：用内存版假 D1 直接调用 Pages Functions 的 onRequest。
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { onRequest } from "../functions/api/[[path]].js";
 
 /** 只实现接口用到的 SQL 形状的假 D1 */
@@ -17,6 +18,8 @@ function fakeDb() {
   const settings = new Map();
   const nnueUsage = new Map();
   const creditLog = [];
+  const activityProgress = new Map();
+  const puzzleDone = new Set();
   const flags = [];
   const reports = [];
   const dms = [];
@@ -162,6 +165,12 @@ function fakeDb() {
         }
         if (sql.includes("SELECT id FROM users WHERE id")) {
           return users.find((x) => x.id === args[0]) || null;
+        }
+        if (sql.includes("COUNT(*) AS n FROM user_puzzle_done")) {
+          return { n: [...puzzleDone].filter((k) => k.startsWith(args[0] + ":")).length };
+        }
+        if (sql.includes("FROM activity_progress WHERE user_id")) {
+          return activityProgress.get(args[0]) || null;
         }
         throw new Error("unexpected first(): " + sql);
       },
@@ -429,6 +438,29 @@ function fakeDb() {
           if (r) r.status = args[0];
           return { meta: { changes: r ? 1 : 0 } };
         }
+        if (sql.startsWith("INSERT OR IGNORE INTO activity_progress")) {
+          if (!activityProgress.has(args[0])) {
+            activityProgress.set(args[0], { user_id: args[0], ai_games: 0, puzzles: 0, online_games: 0 });
+            return { meta: { changes: 1 } };
+          }
+          return { meta: { changes: 0 } };
+        }
+        if (sql.startsWith("INSERT OR IGNORE INTO user_puzzle_done")) {
+          const key = args[0] + ":" + args[1];
+          if (puzzleDone.has(key)) return { meta: { changes: 0 } };
+          puzzleDone.add(key);
+          return { meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE activity_progress SET puzzles")) {
+          const row = activityProgress.get(args[1]);
+          if (row) row.puzzles = args[0];
+          return { meta: { changes: row ? 1 : 0 } };
+        }
+        if (sql.startsWith("UPDATE activity_progress SET ai_games")) {
+          const row = activityProgress.get(args[0]);
+          if (row) row.ai_games = Math.min(row.ai_games + 1, 999);
+          return { meta: { changes: row ? 1 : 0 } };
+        }
         throw new Error("unexpected run(): " + sql);
       },
       async all() {
@@ -538,19 +570,20 @@ function fakeDb() {
     };
     return stmt;
   }
-  return { prepare, async batch(stmts) { const out = []; for (const stmt of stmts) out.push(await stmt.run()); return out; }, _users: users, _rooms: rooms, _creditLog: creditLog, _flags: flags, _reports: reports, _settings: settings, _messages: messages };
+  return { prepare, async batch(stmts) { const out = []; for (const stmt of stmts) out.push(await stmt.run()); return out; }, _users: users, _rooms: rooms, _creditLog: creditLog, _flags: flags, _reports: reports, _settings: settings, _messages: messages, _activityProgress: activityProgress, _puzzleDone: puzzleDone };
 }
 
-function call(db, method, path, body, token) {
-  const headers = { "Content-Type": "application/json" };
+function call(db, method, path, body, token, opts) {
+  const headers = { "Content-Type": "application/json", ...((opts && opts.headers) || {}) };
   if (token) headers.Authorization = "Bearer " + token;
   const request = new Request("https://ykx-chess.pages.dev" + path, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  return onRequest({ request, env: { DB: db } }).then(async (res) => ({
+  return onRequest({ request, env: { DB: db, ...((opts && opts.env) || {}) } }).then(async (res) => ({
     status: res.status,
+    headers: res.headers,
     body: await res.json(),
   }));
 }
@@ -1175,4 +1208,157 @@ test("management login rejects ordinary accounts before creating a session", asy
   assert.equal(denied.status, 403);
   const me = await call(db, "GET", "/api/me", undefined, user.body.token);
   assert.equal(me.status, 200);
+});
+
+test("puzzle check table stays in sync with frontend PUZZLES", () => {
+  const appJs = readFileSync(new URL("../assets/js/app.js", import.meta.url), "utf8");
+  const apiJs = readFileSync(new URL("../functions/api/[[path]].js", import.meta.url), "utf8");
+  const puzzles = JSON.parse(appJs.match(/var PUZZLES = (\[[\s\S]*?\]);/)[1]);
+  const checks = JSON.parse(apiJs.match(/const PUZZLE_CHECKS = (\[[\s\S]*?\n\]);/)[1]);
+  assert.equal(checks.length, puzzles.length);
+  puzzles.forEach((p, i) => {
+    assert.equal(checks[i][0], p.fen, "fen mismatch at " + i);
+    assert.equal(checks[i][1] || null, p.solution ? p.solution.join(" ") : null,
+      "solution mismatch at " + i);
+  });
+});
+
+test("puzzle progress: verified moves counted, wrong/old-client not counted", async () => {
+  const db = fakeDb();
+  // 活动窗口拉满，避免测试随真实日期过期
+  db._settings.set("activities", JSON.stringify({
+    early: { enabled: true, start: 0, end: 4102444800000 },
+  }));
+  const user = await call(db, "POST", "/api/auth/register", { username: "puzzler", password: "secret123" });
+  const token = user.body.token;
+  const progress = (body) => call(db, "POST", "/api/activity/progress", body, token);
+
+  // 带标准解的题（idx 49 解 d7d8）：正确走法记进度，重复上报不重复记
+  const ok = await progress({ type: "puzzle", puzzleIdx: 49, moves: ["d7d8"] });
+  assert.equal(ok.status, 200);
+  assert.deepEqual([ok.body.counted, ok.body.verified, ok.body.puzzles], [true, true, 1]);
+  const again = await progress({ type: "puzzle", puzzleIdx: 49, moves: ["d7d8"] });
+  assert.deepEqual([again.body.counted, again.body.verified], [false, true]);
+
+  // 无标准解的一步将杀题（idx 0，车 a1-a8 将杀）：服务端重放验证
+  const mate = await progress({ type: "puzzle", puzzleIdx: 0, moves: ["a1a8"] });
+  assert.deepEqual([mate.body.counted, mate.body.verified, mate.body.puzzles], [true, true, 2]);
+
+  // 升变后缀可省略（idx 69 解 a7a8q，只报 coord 也通过）
+  const promo = await progress({ type: "puzzle", puzzleIdx: 69, moves: ["a7a8"] });
+  assert.deepEqual([promo.body.counted, promo.body.verified], [true, true]);
+
+  // 走法错误：不记进度
+  const wrong = await progress({ type: "puzzle", puzzleIdx: 1, moves: ["a1a7"] });
+  assert.equal(wrong.status, 200);
+  assert.deepEqual([wrong.body.counted, wrong.body.verified, wrong.body.reason],
+    [false, false, "moves_mismatch"]);
+  const wrongSeq = await progress({ type: "puzzle", puzzleIdx: 50, moves: ["h4h7"] });
+  assert.deepEqual([wrongSeq.body.counted, wrongSeq.body.verified], [false, false]);
+
+  // 旧客户端无 moves：降级不记、不报错；之后带正确走法仍可记
+  const legacy = await progress({ type: "puzzle", puzzleIdx: 2 });
+  assert.equal(legacy.status, 200);
+  assert.deepEqual([legacy.body.counted, legacy.body.verified, legacy.body.reason],
+    [false, false, "moves_required"]);
+  const after = await progress({ type: "puzzle", puzzleIdx: 2, moves: ["b1b8"] });
+  assert.deepEqual([after.body.counted, after.body.verified], [true, true]);
+
+  // 题号越界仍 400；已记总数与库里一致（49/0/69/2 共 4 题）
+  assert.equal((await progress({ type: "puzzle", puzzleIdx: 9999, moves: ["a1a8"] })).status, 400);
+  assert.equal(db._puzzleDone.size, 4);
+  assert.equal(db._activityProgress.get(user.body.user.id).puzzles, 4);
+});
+
+test("turnstile: skipped when unconfigured, enforced when secret set", async () => {
+  const db = fakeDb();
+  // 未配置：config/health 的 sitekey 为 null，注册不带 token 照常
+  const cfg0 = await call(db, "GET", "/api/config");
+  assert.deepEqual([cfg0.status, cfg0.body.turnstileSiteKey], [200, null]);
+  const health0 = await call(db, "GET", "/api/health");
+  assert.equal(health0.body.turnstileSiteKey, null);
+  const plain = await call(db, "POST", "/api/auth/register", { username: "nots", password: "secret123" });
+  assert.equal(plain.status, 200);
+
+  // 已配置：config 暴露 sitekey（不暴露 secret）
+  const env = { TURNSTILE_SECRET: "test-secret", TURNSTILE_SITE_KEY: "test-site-key" };
+  const cfg1 = await call(db, "GET", "/api/config", undefined, undefined, { env });
+  assert.equal(cfg1.body.turnstileSiteKey, "test-site-key");
+  assert.ok(!JSON.stringify(cfg1.body).includes("test-secret"));
+
+  const realFetch = globalThis.fetch;
+  const seen = [];
+  let siteverifyOk = false;
+  globalThis.fetch = async (url, init) => {
+    seen.push({ url: String(url), body: String(init && init.body || "") });
+    return { ok: true, json: async () => ({ success: siteverifyOk }) };
+  };
+  try {
+    // 无 token：直接 400 双语，不调 siteverify、不建号
+    const noToken = await call(db, "POST", "/api/auth/register",
+      { username: "tsuser", password: "secret123" }, undefined, { env });
+    assert.equal(noToken.status, 400);
+    assert.match(noToken.body.error, /人机验证失败/);
+    assert.match(noToken.body.message, /Human verification failed/);
+    assert.equal(seen.length, 0);
+
+    // token 校验失败：400 双语，siteverify 收到 secret+response
+    const bad = await call(db, "POST", "/api/auth/register",
+      { username: "tsuser", password: "secret123", turnstileToken: "bad-token" }, undefined, { env });
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error, /Human verification failed/);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].url, "https://challenges.cloudflare.com/turnstile/v0/siteverify");
+    assert.ok(seen[0].body.includes("secret=test-secret"));
+    assert.ok(seen[0].body.includes("response=bad-token"));
+    assert.ok(!db._users.some((u) => u.username === "tsuser"));
+
+    // token 校验通过：注册成功
+    siteverifyOk = true;
+    const good = await call(db, "POST", "/api/auth/register",
+      { username: "tsuser", password: "secret123", turnstileToken: "good-token" }, undefined, { env });
+    assert.equal(good.status, 200);
+    assert.ok(good.body.token);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("room polling: sinceVersion/If-None-Match unchanged, version bumps on change", async () => {
+  const db = fakeDb();
+  const a = await call(db, "POST", "/api/auth/register", { username: "poll-a", password: "secret123" });
+  const b = await call(db, "POST", "/api/auth/register", { username: "poll-b", password: "secret123" });
+  const created = await call(db, "POST", "/api/rooms", { side: "white", timeMinutes: 0 }, a.body.token);
+  const code = created.body.room.code;
+  assert.equal(created.body.room.version, 1);
+
+  const full = await call(db, "GET", `/api/rooms/${code}`, undefined, a.body.token);
+  assert.equal(full.body.room.version, 1);
+  const etag = full.headers.get("etag");
+  assert.equal(etag, `"room-${code}-v1"`);
+
+  // 版本未变：小包 unchanged，无 room 字段
+  const un1 = await call(db, "GET", `/api/rooms/${code}?sinceVersion=1`, undefined, a.body.token);
+  assert.deepEqual([un1.status, un1.body.ok, un1.body.unchanged, un1.body.version],
+    [200, true, true, 1]);
+  assert.equal(un1.body.room, undefined);
+  const un2 = await call(db, "GET", `/api/rooms/${code}`, undefined, a.body.token,
+    { headers: { "If-None-Match": etag } });
+  assert.equal(un2.body.unchanged, true);
+
+  // 对手加入后 version 递增，旧 sinceVersion 拿到完整房间
+  const joined = await call(db, "POST", "/api/rooms/join", { code }, b.body.token);
+  assert.equal(joined.body.room.version, 2);
+  const afterJoin = await call(db, "GET", `/api/rooms/${code}?sinceVersion=1`, undefined, a.body.token);
+  assert.equal(afterJoin.body.unchanged, undefined);
+  assert.deepEqual([afterJoin.body.room.status, afterJoin.body.room.version], ["active", 2]);
+
+  // 走子后再递增；新版本轮询 unchanged，旧 ETag 拿到完整房间
+  const moved = await call(db, "POST", `/api/rooms/${code}/move`, { move: "e2e4", ply: 0 }, a.body.token);
+  assert.equal(moved.body.room.version, 3);
+  const un3 = await call(db, "GET", `/api/rooms/${code}?sinceVersion=3`, undefined, b.body.token);
+  assert.deepEqual([un3.body.unchanged, un3.body.version], [true, 3]);
+  const stale = await call(db, "GET", `/api/rooms/${code}`, undefined, b.body.token,
+    { headers: { "If-None-Match": etag } });
+  assert.deepEqual(stale.body.room.moves, ["e2e4"]);
 });

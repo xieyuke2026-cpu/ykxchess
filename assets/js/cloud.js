@@ -37,7 +37,8 @@
     maintenanceMessage: "",
     appVersion: null,
     maintenanceSchedule: null,
-    userId: null
+    userId: null,
+    online: typeof navigator === "undefined" || navigator.onLine !== false
   };
 
   var listeners = [];
@@ -216,13 +217,13 @@
     });
   }
 
-  function register(username, password, confirm, nickname, inviteUid) {
+  function register(username, password, confirm, nickname, inviteUid, turnstileToken) {
     if (password !== confirm) {
       return Promise.resolve({ ok: false, error: "两次输入的密码不一致" });
     }
     return request("/api/auth/register", {
       method: "POST",
-      body: { username: username, password: password, nickname: nickname, inviteUid: inviteUid || "" }
+      body: { username: username, password: password, nickname: nickname, inviteUid: inviteUid || "", turnstileToken: turnstileToken || "" }
     }).then(function (data) {
       if (!data.ok) { return { ok: false, error: data.error || "注册失败" }; }
       return adoptSession(data);
@@ -375,7 +376,8 @@
     if (!document.hidden) { pull(); }
   });
   window.addEventListener("focus", pull);
-  window.addEventListener("online", pull);
+  window.addEventListener("online", function () { state.online = true; emit(); pull(); push(true); });
+  window.addEventListener("offline", function () { state.online = false; emit(); });
   /* 状态自动刷新：维护开关、账号会话（封禁/强制下线）15 秒内感知 */
   setInterval(function () {
     if (document.hidden) { return; }
@@ -405,7 +407,9 @@
     api: function (path, method, body) {
       return request(path, { method: method || "GET", body: body });
     },
-    onChange: function (fn) { listeners.push(fn); if (state.available !== null) { fn(state); } }
+    onChange: function (fn) { listeners.push(fn); if (state.available !== null) { fn(state); } },
+    get isOnline() { return state.online; },
+    onStatusChange: function (fn) { listeners.push(fn); fn(state); }
   };
 
   loadMeta();

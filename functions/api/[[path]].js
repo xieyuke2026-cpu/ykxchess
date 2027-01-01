@@ -1,8 +1,10 @@
 /* ==========================================================================
    ykx-chess 后端接口（Cloudflare Pages Functions + D1）
    路由：
-     GET    /api/health          健康检查（前端用它判断后端是否可用）
-     POST   /api/auth/register   注册 { username, password, nickname? }
+     GET    /api/health          健康检查（前端用它判断后端是否可用，含 turnstileSiteKey）
+     GET    /api/config          公开配置 { turnstileSiteKey }（未配置为 null）
+     POST   /api/auth/register   注册 { username, password, nickname?, turnstileToken? }
+                                 （env TURNSTILE_SECRET 配置时校验 Turnstile，未配置跳过）
      POST   /api/auth/login      登录 { username, password }
      POST   /api/auth/logout     登出（吊销当前会话）
      GET    /api/me              当前账号 + 云端数据
@@ -10,7 +12,9 @@
      POST   /api/rooms           创建联机房间 { side, timeMinutes }
      POST   /api/rooms/join      凭邀请码加入 { code }
      GET    /api/rooms/mine      我的房间列表
-     GET    /api/rooms/:code     房间状态（轮询）
+     GET    /api/rooms/:code     房间状态（轮询；?sinceVersion=N 或 If-None-Match
+                                 版本未变时返回 { ok, unchanged:true, version }，
+                                 完整响应 room.version + ETag 头）
      POST   /api/rooms/:code/move    走子 { move, ply }（服务器校验合法性）
      POST   /api/rooms/:code/resign  认输
      POST   /api/rooms/:code/draw    求和 { action: offer/accept/decline }
@@ -30,14 +34,15 @@ const LOCK_MINUTES = 10;
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Authorization, Content-Type",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type, If-None-Match",
+  "Access-Control-Expose-Headers": "ETag",
   "Access-Control-Max-Age": "86400",
 };
 
-function json(body, status = 200) {
+function json(body, status = 200, extraHeaders) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8", ...CORS },
+    headers: { "Content-Type": "application/json; charset=utf-8", ...CORS, ...(extraHeaders || {}) },
   });
 }
 
@@ -205,7 +210,7 @@ const SNAPSHOT_THEMES = ["wood", "marble", "leather", "midnight", "classic"];
 const SNAPSHOT_PIECE_SETS = ["chessnut", "rhosgfx", "fantasy", "kiwensuwi", "celtic", "spatial", "firi"];
 const SNAPSHOT_BOOL_SETTINGS = ["darkMode", "animationsEnabled", "soundEnabled", "showLegalMoves", "showCoords", "showThinkingBar", "boardFlip", "openingHeatEnabled"];
 const SNAPSHOT_NUM_SETTINGS = { panelOpacity: [0.3, 1], fontScale: [0.7, 1.6], difficulty: [0, 4], timeMinutes: [0, 180], analysisDepth: [1, 30], analysisTimeMs: [100, 60000], avatarIndex: [0, 99] };
-const LESSON_ID_RE = /^lesson-([1-9]|10)$/;
+const LESSON_ID_RE = /^lesson-([1-9]|1[0-9]|20)$/;
 
 function snapNum(v, lo, hi) {
   const n = Number(v);
@@ -316,7 +321,34 @@ async function loadData(db, userId) {
 
 /* ---------------- 路由处理 ---------------- */
 
-async function handleRegister(db, request) {
+/* Turnstile 人机验证：env TURNSTILE_SECRET 未配置时跳过（兼容未配置环境，
+   如本地/镜像站）；配置后必须带 turnstileToken 并通过 siteverify。
+   secret/sitekey 只从 env 读，绝不硬编码。 */
+const TURNSTILE_FAIL_MSG = "人机验证失败，请重试 / Human verification failed, please try again";
+async function verifyTurnstile(env, token, request) {
+  const secret = env && env.TURNSTILE_SECRET;
+  if (!secret) return true;
+  if (!token || typeof token !== "string") return false;
+  try {
+    const form = new URLSearchParams();
+    form.set("secret", secret);
+    form.set("response", token);
+    const ip = request.headers.get("CF-Connecting-IP");
+    if (ip) form.set("remoteip", ip);
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: form.toString(),
+    });
+    if (!res.ok) return false;
+    const data = await res.json().catch(() => null);
+    return Boolean(data && data.success === true);
+  } catch (e) {
+    return false;
+  }
+}
+
+async function handleRegister(db, request, env) {
   const rl = await rateLimit(db, request, "register", 5, 3600000);
   if (rl) return fail(429, rl);
   const body = await readJson(request);
@@ -331,6 +363,10 @@ async function handleRegister(db, request) {
   }
   const pwErr = validatePassword(body.password);
   if (pwErr) return fail(400, pwErr);
+  const turnstileToken = body.turnstileToken || body["cf-turnstile-response"];
+  if (!(await verifyTurnstile(env, turnstileToken, request))) {
+    return json({ ok: false, error: TURNSTILE_FAIL_MSG, message: TURNSTILE_FAIL_MSG }, 400);
+  }
 
   const lower = username.toLowerCase();
   const exists = await db.prepare("SELECT id FROM users WHERE username_lower = ?").bind(lower).first();
@@ -589,8 +625,37 @@ function publicRoom(row, userId) {
     isMatchmaking: Boolean(view.is_matchmaking),
     createdAt: view.created_at,
     updatedAt: view.updated_at,
+    version: view.version || 0,
     serverNow: now,
   };
+}
+
+/* 轮询条件请求：客户端带上次见到的 room.version（?sinceVersion=N 或
+   If-None-Match: "room-<code>-v<N>"），版本未变只回小包 unchanged，
+   省流量。时钟字段随包带回，计时局不用完整响应也能校准。 */
+function roomEtag(row) {
+  return '"room-' + row.code + '-v' + (row.version || 0) + '"';
+}
+function requestedRoomVersion(request) {
+  const url = new URL(request.url);
+  const since = url.searchParams.get("sinceVersion");
+  if (since !== null && /^\d+$/.test(since)) return Number(since);
+  const inm = request.headers.get("If-None-Match") || "";
+  const m = inm.match(/-v(\d+)"?\s*$/) || inm.match(/^"?(\d+)"?$/);
+  return m ? Number(m[1]) : null;
+}
+function roomResponse(row, userId, request, extraView) {
+  const etag = roomEtag(row);
+  const want = requestedRoomVersion(request);
+  if (want !== null && want === (row.version || 0)) {
+    const view = publicRoom(row, userId);
+    return json({
+      ok: true, unchanged: true, version: view.version,
+      turn: view.turn, whiteMs: view.whiteMs, blackMs: view.blackMs,
+      serverNow: view.serverNow,
+    }, 200, { ETag: etag });
+  }
+  return json({ ok: true, room: { ...publicRoom(row, userId), ...(extraView || {}) } }, 200, { ETag: etag });
 }
 
 async function loadRoom(db, code) {
@@ -750,6 +815,8 @@ async function handleJoinRoom(db, request) {
   row[sideCol + "_name"] = user.nickname;
   row.status = "active";
   row.last_move_at = now;
+  row.updated_at = now;
+  row.version = (row.version || 0) + 1;
   return json({ ok: true, room: publicRoom(row, user.id) });
 }
 
@@ -778,7 +845,7 @@ async function handleGetRoom(db, request, code) {
   if (row.status === "finished" && !row.elo_applied) {
     await applyRoomElo(db, row);
   }
-  return json({ ok: true, room: publicRoom(row, user.id) });
+  return roomResponse(row, user.id, request);
 }
 
 function insufficientMaterial(board) {
@@ -1557,10 +1624,12 @@ async function handleMatchmaking(db, request) {
   const target = others.find((r) => r.time_minutes === timeMinutes) || others[0];
   if (target) {
     const sideCol = !target.white_id ? "white" : "black";
+    const claimNow = Date.now();
     const claim = await db.prepare(
-      "UPDATE rooms SET " + sideCol + "_id = ?, " + sideCol + "_name = ?, status = 'active', last_move_at = ? " +
+      "UPDATE rooms SET " + sideCol + "_id = ?, " + sideCol + "_name = ?, status = 'active', last_move_at = ?, " +
+      "updated_at = ?, version = version + 1 " +
       "WHERE id = ? AND status = 'waiting' AND " + sideCol + "_id IS NULL"
-    ).bind(user.id, user.nickname, Date.now(), target.id).run();
+    ).bind(user.id, user.nickname, claimNow, claimNow, target.id).run();
     if (claim.meta && claim.meta.changes) {
       const fresh = await loadRoom(db, target.code);
       return json({ ok: true, matched: true, room: publicRoom(fresh || target, user.id) });
@@ -1584,12 +1653,10 @@ async function handleSpectate(db, request, code) {
   const row = await loadRoom(db, code);
   if (!row) return fail(404, "房间不存在");
   if (row.white_id === user.id || row.black_id === user.id) {
-    return json({ ok: true, room: publicRoom(row, user.id) });
+    return roomResponse(row, user.id, request);
   }
   if (!row.is_public) return fail(403, "这是私人房间，不能观战");
-  const view = publicRoom(row, -1);
-  view.spectator = true;
-  return json({ ok: true, room: view });
+  return roomResponse(row, -1, request, { spectator: true });
 }
 
 /* ---------------- 房间聊天（带审查） ---------------- */
@@ -2162,6 +2229,164 @@ const ACTIVITY_DEFAULTS = {
   checkin: { enabled: true, start: Date.UTC(2026, 11, 26, 16, 0, 0), end: Date.UTC(2027, 0, 17, 15, 59, 59) },
 };
 
+/* 谜题服务端校验表：与 assets/js/app.js 的 PUZZLES 一一对应（下标即 puzzleIdx），
+   由脚本从前端题库生成：[fen] = 无标准解的一步将杀题（服务端重放验将杀）；
+   [fen, "uci uci ..."] = 带标准解（全序列，含黑方应招）。
+   改题库时必须同步重生成此表，tests/api.test.mjs 有一致性核对。 */
+const PUZZLE_CHECKS = [
+  ["6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1"],
+  ["6k1/5ppp/8/8/8/8/8/Q3K3 w - - 0 1"],
+  ["6k1/5ppp/8/8/8/8/8/1R2K3 w - - 0 1"],
+  ["6k1/5ppp/8/8/8/8/8/1Q2K3 w - - 0 1"],
+  ["6k1/5ppp/8/8/8/8/8/2R1K3 w - - 0 1"],
+  ["6k1/5ppp/8/8/8/8/8/2Q1K3 w - - 0 1"],
+  ["6k1/5ppp/8/8/8/8/8/3RK3 w - - 0 1"],
+  ["6k1/5ppp/8/8/8/8/8/3QK3 w - - 0 1"],
+  ["6k1/5ppp/8/8/8/8/8/K3R3 w - - 0 1"],
+  ["6k1/5ppp/8/8/8/8/8/K3Q3 w - - 0 1"],
+  ["6k1/5ppp/8/8/8/8/8/4K2Q w - - 0 1"],
+  ["7k/6pp/8/8/8/8/8/R3K3 w - - 0 1"],
+  ["7k/6pp/8/8/8/8/8/Q3K3 w - - 0 1"],
+  ["7k/6pp/8/8/8/8/8/1R2K3 w - - 0 1"],
+  ["7k/6pp/8/8/8/8/8/1Q2K3 w - - 0 1"],
+  ["7k/6pp/8/8/8/8/8/2R1K3 w - - 0 1"],
+  ["7k/6pp/8/8/8/8/8/2Q1K3 w - - 0 1"],
+  ["7k/6pp/8/8/8/8/8/3RK3 w - - 0 1"],
+  ["7k/6pp/8/8/8/8/8/3QK3 w - - 0 1"],
+  ["7k/6pp/8/8/8/8/8/K3R3 w - - 0 1"],
+  ["7k/6pp/8/8/8/8/8/K3Q3 w - - 0 1"],
+  ["7k/6pp/8/8/8/8/8/4KR2 w - - 0 1"],
+  ["7k/6pp/8/8/8/8/8/4KQ2 w - - 0 1"],
+  ["k7/pp6/8/8/8/8/8/2R1K3 w - - 0 1"],
+  ["k7/pp6/8/8/8/8/8/2Q1K3 w - - 0 1"],
+  ["k7/pp6/8/8/8/8/8/3RK3 w - - 0 1"],
+  ["k7/pp6/8/8/8/8/8/3QK3 w - - 0 1"],
+  ["k7/pp6/8/8/8/8/8/K3R3 w - - 0 1"],
+  ["k7/pp6/8/8/8/8/8/K3Q3 w - - 0 1"],
+  ["k7/pp6/8/8/8/8/8/4KR2 w - - 0 1"],
+  ["k7/pp6/8/8/8/8/8/4KQ2 w - - 0 1"],
+  ["k7/pp6/8/8/8/8/8/4K1R1 w - - 0 1"],
+  ["k7/pp6/8/8/8/8/8/4K1Q1 w - - 0 1"],
+  ["k7/pp6/8/8/8/8/8/4K2R w - - 0 1"],
+  ["k7/pp6/8/8/8/8/8/4K2Q w - - 0 1"],
+  ["1k6/ppp5/8/8/8/8/8/Q3K3 w - - 0 1"],
+  ["1k6/ppp5/8/8/8/8/8/3RK3 w - - 0 1"],
+  ["1k6/ppp5/8/8/8/8/8/3QK3 w - - 0 1"],
+  ["1k6/ppp5/8/8/8/8/8/K3R3 w - - 0 1"],
+  ["1k6/ppp5/8/8/8/8/8/K3Q3 w - - 0 1"],
+  ["1k6/ppp5/8/8/8/8/8/4KR2 w - - 0 1"],
+  ["1k6/ppp5/8/8/8/8/8/4KQ2 w - - 0 1"],
+  ["1k6/ppp5/8/8/8/8/8/4K1R1 w - - 0 1"],
+  ["1k6/ppp5/8/8/8/8/8/4K1Q1 w - - 0 1"],
+  ["1k6/ppp5/8/8/8/8/8/4K2R w - - 0 1"],
+  ["1k6/ppp5/8/8/8/8/8/4K2Q w - - 0 1"],
+  ["r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 0 1"],
+  ["7k/5Qpp/8/8/8/8/8/6K1 w - - 0 1"],
+  ["6k1/5ppp/8/8/8/8/8/3Q2K1 w - - 0 1"],
+  ["5k2/3Rppp1/6p1/5rN1/8/8/8/K7 w - - 0 1","d7d8"],
+  ["5k2/4ppp1/8/2K1n3/7R/3P4/8/8 w - - 0 1","h4h8"],
+  ["8/1n3Kpk/8/4P3/8/1R6/1P6/8 w - - 0 1","b3h3"],
+  ["6b1/5r1k/5P2/5K2/8/1B6/3R4/8 w - - 0 1","d2h2"],
+  ["7k/5K2/7p/8/2p2P2/8/7R/8 w - - 0 1","h2h6"],
+  ["2R5/1k6/ppp1Q3/1b6/8/5K2/8/8 w - - 0 1","e6d7"],
+  ["4k1n1/4pp2/3p4/8/6Q1/8/6PK/8 w - - 0 1","g4c8"],
+  ["2k5/1ppp3p/8/1n6/8/5Q2/2P3K1/8 w - - 0 1","f3f8"],
+  ["5R2/5rpk/6p1/3Q4/8/4K3/8/8 w - - 0 1","d5h1"],
+  ["5K1k/6p1/8/4r3/6Q1/8/3P4/8 w - - 0 1","g4g7"],
+  ["8/4pK1k/4P3/6pp/8/8/4Q3/8 w - - 0 1","e2h5"],
+  ["8/2B3pp/4Kpkp/5ppp/2n1P3/8/8/8 w - - 0 1","e4f5"],
+  ["8/4ppp1/2K1pkp1/4ppn1/5P2/8/3B4/8 w - - 0 1","f4g5"],
+  ["8/2pp4/3kpK2/2ppn3/1N3P2/2p5/8/8 w - - 0 1","f4e5"],
+  ["kr6/1p6/pK2N3/2P5/1p6/8/8/8 w - - 0 1","e6c7"],
+  ["3N1kn1/4p1p1/1p6/7B/8/8/8/3K4 w - - 0 1","d8e6"],
+  ["n2N4/kn6/pp6/8/8/8/1KB5/8 w - - 0 1","d8c6"],
+  ["4K1kq/5ppp/5B2/5N2/8/2p5/8/8 w - - 0 1","f5e7"],
+  ["kn6/pp6/N7/3P4/8/K7/8/8 w - - 0 1","a6c7"],
+  ["6nk/6pp/P7/6N1/8/7K/8/8 w - - 0 1","g5f7"],
+  ["2k5/P1pp4/8/5n2/P7/8/4P3/6K1 w - - 0 1","a7a8q"],
+  ["3k4/2pp1P2/1b6/8/3R4/5K2/8/8 w - - 0 1","f7f8q"],
+  ["k7/ppK5/4p3/r2B4/8/2P5/8/8 w - - 0 1","d5b7"],
+  ["5n1k/5Kpp/8/8/8/2B1p3/7N/8 w - - 0 1","c3g7"],
+  ["5K1k/7p/5bp1/8/5N1B/8/5P2/8 w - - 0 1","h4f6"],
+  ["kb6/p7/3N4/8/2B5/8/8/4K3 w - - 0 1","c4d5"],
+  ["4n2k/5Pp1/3Q3p/8/2p5/2K5/8/8 w - - 0 1","f7e8q h8h7 d6g6"],
+  ["r2k4/2pp4/2P5/8/8/7R/3R2K1/8 w - - 0 1","d2d7 d8c8 h3h8"],
+  ["1kn5/pp1R4/8/6p1/8/1R6/8/2K5 w - - 0 1","d7b7 b8a8 b7b8"],
+  ["1k6/ppp5/8/3r4/4R3/2B2P2/5K2/8 w - - 0 1","e4e8 d5d8 e8d8"],
+  ["B4k2/1Q2ppp1/8/3P4/2q5/6K1/3P4/8 w - - 0 1","b7b8 c4c8 b8c8"],
+  ["6k1/3P2pp/5p1q/8/8/3KR2P/8/8 w - - 0 1","d7d8q g8f7 d8e8"],
+  ["5k2/3rppp1/8/8/8/1R6/6BK/8 w - - 0 1","b3b8 d7d8 b8d8"],
+  ["8/7k/5Kp1/8/P6r/8/3R3R/8 w - - 0 1","h2h4 h7g8 d2d8"],
+  ["7k/5K1p/4n1p1/8/2p5/3P4/3Q2N1/8 w - - 0 1","d2c3 e6g7 c3g7"],
+  ["8/6nk/4Q1pp/8/6Nn/6p1/8/7K w - - 0 1","g4f6 h7h8 e6g8"],
+  ["k7/p2K4/1p4P1/r7/Q7/8/8/8 w - - 0 1","a4c6 a8b8 c6c8"],
+  ["1k1K4/rpp1Q3/p7/8/1N6/8/8/8 w - - 0 1","e7c7 b8a8 c7c8"],
+  ["k7/pp1R4/3Rn3/8/3P4/7K/8/8 w - - 0 1","d7d8 e6d8 d6d8"],
+  ["k7/ppK5/8/2R5/8/R7/8/8 w - - 0 1","a3a7 a8a7 c5a5"],
+  ["k7/1p6/p7/3r4/1R2Q3/8/5K2/8 w - - 0 1","e4d5 a8b8 d5b7"],
+  ["6k1/6p1/1N3pKP/8/8/3B4/8/8 w - - 0 1","h6g7 f6f5 d3c4"],
+  ["7k/8/3Q2pp/2P5/6b1/6B1/8/6K1 w - - 0 1","d6g6 h6h5 g3e5"],
+  ["k7/2K5/pp6/pP3R2/8/8/2P5/8 w - - 0 1","c7b6 a8b8 f5f8"],
+  ["8/qpkp4/1n1R1p2/P2P4/8/3p3K/8/8 w - - 0 1","a5b6 c7d6 b6a7"],
+  ["8/3Nk1q1/5p2/Pp1pP3/1Nb5/8/8/1K6 w - - 0 1","e5f6 e7d7 f6g7"],
+  ["r1k5/1b6/P7/pR6/P1p5/K2pp3/8/8 w - - 0 1","a6b7 c8b8 b7a8q"],
+  ["8/6pq/1p4k1/3B4/1p6/4K3/5P2/8 w - - 0 1","d5e4 g6f7 e4h7"],
+  ["7Q/8/3k4/4p3/3P4/q5p1/4P3/6K1 w - - 0 1","h8f8 d6c7 f8a3"],
+  ["8/6q1/8/2B2p1p/p5k1/8/3P4/1KR5 w - - 0 1","c1g1 g4f4 g1g7"],
+  ["8/8/R2p4/3k2q1/8/pP2p2P/8/1K6 w - - 0 1","a6a5 d5c6 a5g5"],
+  ["8/6R1/8/4p3/2p4k/K1p1P3/8/7q w - - 0 1","g7h7 h4g5 h7h1"],
+  ["3Q4/3p4/r2p2N1/7P/6k1/2p5/8/4r1BK w - - 0 1","d8h4 g4f5 h4e1"],
+  ["2r5/8/1p6/8/1p2k2r/7p/Q6P/K7 w - - 0 1","a2e6 e4d4 e6c8"],
+  ["8/1r5p/4k1p1/p1P5/2P4Q/8/7K/8 w - - 0 1","h4e4 e6d7 e4b7"],
+  ["6k1/5N2/3p2pp/P3p2p/5Bq1/8/8/1K6 w - - 0 1","f7h6 g8f8 h6g4"],
+  ["4N3/p5p1/p3k2p/2P4q/8/1K4p1/8/8 w - - 0 1","e8g7 e6d7 g7h5"],
+  ["8/p7/4k2p/2p5/N2Bp3/3qp2K/P7/8 w - - 0 1","a4c5 e6e7 c5d3"],
+  ["3N4/1p6/8/q1k2p2/1p4p1/1p6/4KP2/8 w - - 0 1","d8b7 c5b6 b7a5"],
+  ["6k1/p7/2N2p2/1p1q4/6P1/3p4/2PK2R1/8 w - - 0 1","c6e7 g8f8 e7d5"],
+  ["8/k7/1r1N1R1p/1p6/8/1P5K/8/8 w - - 0 1","d6c8 a7a8 c8b6"],
+  ["3R1Nr1/2p5/4p3/Pp2k3/8/BK1p4/8/8 w - - 0 1","f8d7 e5d5 d8g8"],
+  ["8/1p2r1p1/1k6/4N3/p3R1P1/N1p5/8/3K4 w - - 0 1","e5c4 b6a7 e4e7"],
+  ["8/2k1p3/1r2Q3/7p/3np2p/4N3/6P1/6K1 w - - 0 1","e3d5 c7b8 e6b6"],
+  ["8/3p3p/8/3k4/8/P2p1pq1/1P4N1/2K3R1 w - - 0 1","g2e3 d5c6 g1g3"],
+  ["2RB2q1/4Rn1p/7p/8/1P3k2/8/8/7K w - - 0 1","d8c7 f7d6 c8g8"],
+  ["8/5qB1/1p2N3/2PB1k1p/8/8/2K4P/8 w - - 0 1","e6d4 f5g6 d5f7"],
+  ["4q2Q/5k1p/8/1N2P3/4p3/8/8/7K w - - 0 1","b5d6 f7e6 h8e8"]
+];
+
+function uciOfEngineMove(m) {
+  const FILES = "abcdefgh";
+  return FILES[m.fc] + (8 - m.fr) + FILES[m.mv.c] + (8 - m.mv.r) +
+    (m.mv.promote ? String(m.mv.promote).toLowerCase() : "");
+}
+
+/* 验证上报的走法序列（UCI 数组，含黑方应招）：
+   - 带标准解：与标准解逐手一致（升变后缀可省略，兼容只报 coord 的客户端）；
+   - 无标准解（一步将杀题）：恰好一手、合法且将杀。
+   返回 true/false；moves 缺失由调用方按旧客户端降级处理。 */
+function verifyPuzzleMoves(idx, moves) {
+  const entry = PUZZLE_CHECKS[idx];
+  if (!entry || !Array.isArray(moves) || moves.length === 0 || moves.length > 16) return false;
+  const norm = moves.map((m) => String(m || "").trim().toLowerCase());
+  if (norm.some((m) => !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(m))) return false;
+  if (entry[1]) {
+    const solution = entry[1].split(" ");
+    if (norm.length !== solution.length) return false;
+    return norm.every((m, i) => m === solution[i] ||
+      (m.length === 4 && solution[i].length === 5 && solution[i].startsWith(m)));
+  }
+  if (norm.length !== 1) return false;
+  const st = Engine.stateFromFEN(entry[0]);
+  if (!st) return false;
+  const move = Engine.legalMoves(st).find((m) => {
+    const uci = uciOfEngineMove(m);
+    return uci === norm[0] ||
+      (norm[0].length === 4 && uci.length === 5 && uci.startsWith(norm[0]));
+  });
+  if (!move) return false;
+  const next = Engine.applyMove(st, move);
+  return Engine.legalMoves(next).length === 0 && Engine.quickInCheck(next.board, next.turn);
+}
+
 function displayTitle(row) {
   const key = row && row.equipped_title;
   if (!key || !TITLES[key]) return null;
@@ -2346,18 +2571,23 @@ async function handleActivityProgress(db, request) {
   if (!user) return fail(401, "登录已过期，请重新登录");
   const body = (await readJson(request)) || {};
   const cfg = await getActivityConfig(db);
-  if (!activityOpen(cfg, "early")) return json({ ok: true, counted: false });
-  await loadProgress(db, user.id);
-  if (body.type === "ai_game") {
-    if (!(Number(body.moves) >= 10)) return json({ ok: true, counted: false });
-    await db.prepare(
-      "UPDATE activity_progress SET ai_games = MIN(ai_games + 1, 999) WHERE user_id = ?"
-    ).bind(user.id).run();
-    return json({ ok: true, counted: true });
-  }
   if (body.type === "puzzle") {
     const idx = Number(body.puzzleIdx);
-    if (!Number.isInteger(idx) || idx < 0 || idx > 200) return fail(400, "谜题编号无效");
+    if (!Number.isInteger(idx) || idx < 0 || idx >= PUZZLE_CHECKS.length) {
+      return fail(400, "谜题编号无效");
+    }
+    /* 服务端验证走法序列，验证通过才记进度（活动奖励的依据）；
+       旧客户端不带 moves：降级不记、不报错；走法错误同样不记。 */
+    if (!Array.isArray(body.moves) || body.moves.length === 0) {
+      return json({ ok: true, counted: false, verified: false, reason: "moves_required" });
+    }
+    if (!verifyPuzzleMoves(idx, body.moves)) {
+      return json({ ok: true, counted: false, verified: false, reason: "moves_mismatch" });
+    }
+    if (!activityOpen(cfg, "early")) {
+      return json({ ok: true, counted: false, verified: true });
+    }
+    await loadProgress(db, user.id);
     const r = await db.prepare(
       "INSERT OR IGNORE INTO user_puzzle_done (user_id, puzzle_idx) VALUES (?, ?)"
     ).bind(user.id, idx).run();
@@ -2366,7 +2596,19 @@ async function handleActivityProgress(db, request) {
     ).bind(user.id).first();
     await db.prepare("UPDATE activity_progress SET puzzles = ? WHERE user_id = ?")
       .bind(cnt ? cnt.n : 0, user.id).run();
-    return json({ ok: true, counted: Boolean(r.meta && r.meta.changes) });
+    return json({
+      ok: true, counted: Boolean(r.meta && r.meta.changes),
+      verified: true, puzzles: cnt ? cnt.n : 0,
+    });
+  }
+  if (!activityOpen(cfg, "early")) return json({ ok: true, counted: false });
+  await loadProgress(db, user.id);
+  if (body.type === "ai_game") {
+    if (!(Number(body.moves) >= 10)) return json({ ok: true, counted: false });
+    await db.prepare(
+      "UPDATE activity_progress SET ai_games = MIN(ai_games + 1, 999) WHERE user_id = ?"
+    ).bind(user.id).run();
+    return json({ ok: true, counted: true });
   }
   return fail(400, "未知进度类型");
 }
@@ -3311,7 +3553,10 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.34.2", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.35.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
+  }
+  if (path === "/api/config" && request.method === "GET") {
+    return json({ ok: true, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");
@@ -3335,7 +3580,7 @@ export async function onRequest(context) {
     if (path === "/api/admin/broadcast" && request.method === "POST") return await handleAdminBroadcast(env.DB, request);
     if (path === "/api/admin/notify" && request.method === "POST") return await handleAdminNotify(env.DB, request);
     if (path === "/api/admin/cleanup" && request.method === "POST") return await handleAdminCleanup(env.DB, request);
-    if (path === "/api/auth/register" && request.method === "POST") return await handleRegister(env.DB, request);
+    if (path === "/api/auth/register" && request.method === "POST") return await handleRegister(env.DB, request, env);
     if (path === "/api/auth/admin-login" && request.method === "POST") return await handleLogin(env.DB, request, true);
     if (path === "/api/auth/login" && request.method === "POST") return await handleLogin(env.DB, request);
     if (path === "/api/auth/logout" && request.method === "POST") return await handleLogout(env.DB, request);

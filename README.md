@@ -24,7 +24,7 @@ ykxchess 是一个面向棋手和学习者的国际象棋网页应用。你可�
 
 - 自研国际象棋引擎与自训练 NNUE 评估
 - 人机对战、同屏对战和在线联机对战
-- 10 节入门课程：讲解 + 练习，通关解锁下一节，进度云端同步
+- 两章 20 节课程（入门+进阶）：讲解 + 练习，通关解锁下一节，进度云端同步，支持离线学习
 - 每日谜题、谜题连胜与主题题库（一步/两步将杀与战术题）
 - 残局训练、局面评估和逐步复盘
 - 活动、签到、头衔与排行榜
@@ -123,7 +123,7 @@ It is **vibe-coded by a middle schooler**. The project stays curious, experiment
 
 - A self-developed chess engine with a self-trained NNUE evaluation
 - AI games, local two-player games, and online matches
-- A 10-lesson beginner course: guided lessons plus practice puzzles, unlock as you go, progress synced to your account
+- A 20-lesson course in two chapters (beginner + advanced): guided lessons plus practice puzzles, unlock as you go, progress synced, works offline
 - Daily puzzles, puzzle streaks, and themed collections (mate-in-one, mate-in-two and tactics)
 - Endgame practice, position evaluation, and move-by-move review
 - Events, check-ins, titles, and leaderboards

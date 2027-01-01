@@ -107,8 +107,11 @@ test("mate-in-two keys force mate against every defense", () => {
   }
 });
 
-test("course has 10 lessons with valid demo positions and practice themes", () => {
-  assert.equal(COURSES.length, 10);
+test("course has 20 lessons with valid demo positions and practice themes", () => {
+  assert.equal(COURSES.length, 20);
+  COURSES.forEach((lesson, i) => {
+    assert.equal(lesson.id, "lesson-" + (i + 1), "lesson ids must be sequential for unlock order");
+  });
   const titles = new Set(PUZZLES.map((p) => p.title));
   for (const lesson of COURSES) {
     assert.ok(lesson.id && lesson.title && lesson.titleEn, JSON.stringify(lesson.id));
@@ -120,6 +123,54 @@ test("course has 10 lessons with valid demo positions and practice themes", () =
     assert.ok(Array.isArray(lesson.puzzleThemes) && lesson.puzzleThemes.length >= 1, lesson.id);
     for (const theme of lesson.puzzleThemes) {
       assert.ok(titles.has(theme), lesson.id + " unknown theme " + theme);
+    }
+  }
+});
+
+test("chapter 2 lessons 11-20: bilingual steps and 4 reused puzzles each", () => {
+  const chapter2 = COURSES.slice(10);
+  assert.equal(chapter2.length, 10);
+  const seenIdx = new Set();
+  for (const lesson of chapter2) {
+    assert.equal(lesson.chapter, 2, lesson.id);
+    assert.ok(lesson.intro && lesson.introEn, lesson.id + " intro bilingual");
+    assert.ok(lesson.steps.length >= 4 && lesson.steps.length <= 5,
+      lesson.id + " steps " + lesson.steps.length);
+    assert.ok(Array.isArray(lesson.puzzleIdxs), lesson.id + " puzzleIdxs");
+    assert.equal(lesson.puzzleIdxs.length, 4, lesson.id + " practice count");
+    assert.equal(new Set(lesson.puzzleIdxs).size, 4, lesson.id + " practice unique");
+    const titles = [];
+    for (const idx of lesson.puzzleIdxs) {
+      assert.ok(Number.isInteger(idx) && PUZZLES[idx], lesson.id + " bad puzzle idx " + idx);
+      assert.ok(!seenIdx.has(idx), "puzzle idx reused across chapter 2: " + idx);
+      seenIdx.add(idx);
+      if (!titles.includes(PUZZLES[idx].title)) titles.push(PUZZLES[idx].title);
+      // reused practice must have a verifiable unique solution:
+      // mate-in-one keys are the only mating move; mate2/tactic keys are
+      // engine-checked by the solution tests above.
+      const p = PUZZLES[idx];
+      if (!p.goal || p.goal === "mate1") {
+        const st = E.stateFromFEN(p.fen);
+        const mates = E.legalMoves(st).filter((m) => isMateAfter(st, m));
+        assert.equal(mates.length, 1, lesson.id + " puzzle " + idx + " mate not unique");
+      } else {
+        assert.ok(Array.isArray(p.solution) && p.solution.length >= 1,
+          lesson.id + " puzzle " + idx + " missing solution");
+      }
+    }
+    assert.deepEqual(lesson.puzzleThemes, titles, lesson.id + " themes match practice titles");
+  }
+  assert.equal(seenIdx.size, 40);
+});
+
+test("store accepts lesson-1..20 course progress and rejects others", () => {
+  const storeJs = readFileSync(new URL("../assets/js/store.js", import.meta.url), "utf8");
+  const regexes = [...storeJs.matchAll(/\/(\^lesson-[^/]+)\//g)].map((m) => new RegExp(m[1]));
+  assert.ok(regexes.length >= 2, "lesson whitelist regexes in store.js");
+  for (const re of regexes) {
+    for (let n = 1; n <= 20; n++) assert.ok(re.test("lesson-" + n), re + " rejects lesson-" + n);
+    for (const bad of ["lesson-0", "lesson-21", "lesson-100", "lesson-", "lesson-x", "xlesson-1"]) {
+      assert.equal(re.test(bad), false, re + " accepts " + bad);
     }
   }
 });

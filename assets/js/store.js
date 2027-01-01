@@ -238,12 +238,12 @@
     if (!course || typeof course !== "object") { return out; }
     if (Array.isArray(course.completed)) {
       course.completed.forEach(function (id) {
-        if (typeof id === "string" && /^lesson-([1-9]|10)$/.test(id) && out.completed.indexOf(id) < 0) { out.completed.push(id); }
+        if (typeof id === "string" && /^lesson-([1-9]|1[0-9]|20)$/.test(id) && out.completed.indexOf(id) < 0) { out.completed.push(id); }
       });
     }
     if (course.solved && typeof course.solved === "object") {
       Object.keys(course.solved).forEach(function (id) {
-        if (!/^lesson-([1-9]|10)$/.test(id) || !Array.isArray(course.solved[id])) { return; }
+        if (!/^lesson-([1-9]|1[0-9]|20)$/.test(id) || !Array.isArray(course.solved[id])) { return; }
         out.solved[id] = [];
         course.solved[id].forEach(function (idx) {
           var n = Math.floor(Number(idx));

@@ -1308,3 +1308,10 @@ html[data-theme="light"] .home-card { background: rgba(255,252,246,.9); }
 @media (min-width: 900px) {
   .course-lesson { grid-template-columns: minmax(0, 1.4fr) minmax(280px, .8fr); align-items: start; }
 }
+
+/* v1.35 board animation */
+.sq .piece { will-change: transform; }
+.sq.check .ovl { animation: ykx-check-pulse 1s ease-in-out infinite; }
+@keyframes ykx-check-pulse { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .sq.check .ovl { animation: none; } }
+.offline-banner { background:#7a4a12; color:#fff; text-align:center; padding:6px 10px; font-size:13px; }

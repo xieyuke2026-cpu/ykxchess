@@ -251,6 +251,32 @@
         if (cell.ringOn !== showRing) { cell.ring.style.display = showRing ? "" : "none"; cell.ringOn = showRing; }
       }
     }
+    animateLastMove(container, o, cells, flip);
+  }
+
+  function animateLastMove(container, o, cells, flip) {
+    if (!o.last) { container._ykxLastKey = null; return; }
+    var key = [o.last.fr, o.last.fc, o.last.tr, o.last.tc].join(",");
+    if (container._ykxLastKey === key) { return; }
+    var first = container._ykxLastKey === undefined;
+    container._ykxLastKey = key;
+    if (first) { return; }
+    var enabled = !(window.Store && Store.settings && Store.settings.animationsEnabled === false);
+    if (!enabled || (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches)) { return; }
+    var dr = flip ? 7 - o.last.tr : o.last.tr, dc = flip ? 7 - o.last.tc : o.last.tc;
+    var cell = cells[dr * 8 + dc];
+    if (!cell || !cell.code) { return; }
+    var dx = (flip ? o.last.tc - o.last.fc : o.last.fc - o.last.tc) * 100;
+    var dy = (flip ? o.last.tr - o.last.fr : o.last.fr - o.last.tr) * 100;
+    var img = cell.img;
+    img.style.transition = "none";
+    img.style.transform = "translate(" + dx + "%," + dy + "%)";
+    img.style.zIndex = "3";
+    requestAnimationFrame(function () {
+      img.style.transition = "transform .22s ease";
+      img.style.transform = "translate(0,0)";
+      setTimeout(function () { img.style.transition = ""; img.style.transform = ""; img.style.zIndex = ""; }, 260);
+    });
   }
 
   function paintCoords(filesEl, ranksEl, flip) {

@@ -1,7 +1,14 @@
 // cache-first for static assets (instant open), network for API
-const CACHE = "ykx-chess-v33";
-const CORE = [".", "index.html", "assets/css/app.css", "manifest.webmanifest",
-  "assets/icons/icon-192.png", "assets/icons/icon-512.png"];
+const CACHE = "ykx-chess-v34";
+const CORE = [".", "index.html", "terms.html", "privacy.html",
+  "assets/css/app.css", "assets/css/legal.css", "manifest.webmanifest",
+  "assets/icons/icon-192.png", "assets/icons/icon-512.png",
+  "assets/js/icons.js", "assets/js/content.js", "assets/js/engine.js",
+  "assets/js/store.js", "assets/js/cloud.js", "assets/js/engine-client.js",
+  "assets/js/engine-worker.js", "assets/js/ui.js", "assets/js/app.js",
+  "assets/js/i18n.js", "assets/js/review.js",
+  ...["wK","wQ","wR","wB","wN","wP","bK","bQ","bR","bB","bN","bP"]
+    .map((c) => "assets/pieces/chessnut/" + c + ".svg")];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));
 });
@@ -16,14 +23,16 @@ self.addEventListener("fetch", (e) => {
   const isPage = e.request.mode === "navigate" ||
     url.pathname.endsWith("/") || url.pathname.endsWith(".html");
   e.respondWith(
-    caches.match(e.request).then((cached) => {
+    caches.match(e.request, { ignoreSearch: true }).then((cached) => {
       const network = fetch(e.request).then((res) => {
         if (res.ok) {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put(e.request, copy));
         }
         return res;
-      }).catch(() => cached || new Response("offline", { status: 503 }));
+      }).catch(async () => cached ||
+        (isPage ? await caches.match("index.html") : null) ||
+        new Response("offline", { status: 503 }));
       return isPage ? network : (cached || network);
     })
   );
