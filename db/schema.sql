@@ -182,3 +182,6 @@ CREATE INDEX IF NOT EXISTS idx_elo_history_user_time ON elo_history(user_id, cre
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_ip_events_lookup ON ip_events(ip, action, created_at);
 CREATE INDEX IF NOT EXISTS idx_dms_pair_time ON dms(from_id, to_id, created_at);
+
+-- users.recovery_hash TEXT (SHA-256 of one-time recovery code; backend lazy-adds)
+ALTER TABLE users ADD COLUMN recovery_hash TEXT;

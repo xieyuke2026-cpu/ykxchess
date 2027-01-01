@@ -29,6 +29,7 @@ ykxchess 是一个面向棋手和学习者的国际象棋网页应用。你可�
 - 残局训练、局面评估和逐步复盘
 - 活动、签到、头衔与排行榜
 - 信誉系统和社区管理
+- 账号恢复码找回密码与自助注销
 - Web Push 站内通知
 - 中文 / English 双语界面
 - PWA 支持，可安装到桌面或主屏幕
@@ -129,6 +130,7 @@ It is **vibe-coded by a middle schooler**. The project stays curious, experiment
 - Endgame practice, position evaluation, and move-by-move review
 - Events, check-ins, titles, and leaderboards
 - A community credit and moderation system
+- Recovery-code password reset and self-service account deletion
 - Web Push notifications
 - Chinese / English interface
 - Accessibility: keyboard control, screen-reader announcements, large text, high-contrast theme and colorblind-friendly pieces

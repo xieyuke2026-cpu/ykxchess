@@ -208,12 +208,12 @@
       state.lastSyncAt = Date.now();
       saveMeta();
       emit();
-      return Promise.resolve({ ok: true, user: Store.currentUser() });
+      return Promise.resolve({ ok: true, user: Store.currentUser(), recoveryCode: data.recoveryCode || null });
     }
     /* 云端还没有数据：把本机现有进度上传，作为云端初始数据 */
     saveMeta();
     return push(true).then(function () {
-      return { ok: true, user: Store.currentUser() };
+      return { ok: true, user: Store.currentUser(), recoveryCode: data.recoveryCode || null };
     });
   }
 

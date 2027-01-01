@@ -172,6 +172,10 @@ function fakeDb() {
         if (sql.includes("FROM activity_progress WHERE user_id")) {
           return activityProgress.get(args[0]) || null;
         }
+        if (sql.includes("SELECT recovery_hash FROM users")) {
+          const u = users.find((x) => x.id === args[0]);
+          return u ? { recovery_hash: u.recovery_hash || null } : null;
+        }
         throw new Error("unexpected first(): " + sql);
       },
       async run() {
@@ -460,6 +464,42 @@ function fakeDb() {
           const row = activityProgress.get(args[0]);
           if (row) row.ai_games = Math.min(row.ai_games + 1, 999);
           return { meta: { changes: row ? 1 : 0 } };
+        }
+        if (sql.startsWith("ALTER TABLE")) return { meta: {} };
+        if (sql.startsWith("UPDATE users SET recovery_hash")) {
+          const u = users.find((x) => x.id === args[1]);
+          if (u) u.recovery_hash = args[0];
+          return { meta: { changes: u ? 1 : 0 } };
+        }
+        if (sql.startsWith("DELETE FROM messages WHERE room_code IN (SELECT code FROM rooms WHERE white_id")) {
+          const codes = rooms.filter((r) => r.white_id === args[0] || r.black_id === args[1]).map((r) => r.code);
+          for (let i = messages.length - 1; i >= 0; i--) if (codes.includes(messages[i].room_code)) messages.splice(i, 1);
+          return { meta: {} };
+        }
+        if (sql.startsWith("DELETE FROM rooms WHERE white_id")) {
+          for (let i = rooms.length - 1; i >= 0; i--) if (rooms[i].white_id === args[0] || rooms[i].black_id === args[1]) rooms.splice(i, 1);
+          return { meta: {} };
+        }
+        if (sql.startsWith("DELETE FROM messages WHERE user_id")) {
+          for (let i = messages.length - 1; i >= 0; i--) if (messages[i].user_id === args[0]) messages.splice(i, 1);
+          return { meta: {} };
+        }
+        if (sql.startsWith("DELETE FROM notifications WHERE user_id")) {
+          for (let i = notifications.length - 1; i >= 0; i--) if (notifications[i].user_id === args[0]) notifications.splice(i, 1);
+          return { meta: {} };
+        }
+        if (sql.startsWith("DELETE FROM user_data WHERE user_id")) { data.delete(args[0]); return { meta: {} }; }
+        if (sql.startsWith("UPDATE users SET invited_by = NULL")) {
+          users.forEach((u) => { if (u.invited_by === args[0]) u.invited_by = null; });
+          return { meta: {} };
+        }
+        if (sql.startsWith("DELETE FROM users WHERE id")) {
+          const i = users.findIndex((x) => x.id === args[0]);
+          if (i >= 0) users.splice(i, 1);
+          return { meta: { changes: i >= 0 ? 1 : 0 } };
+        }
+        if (/^DELETE FROM (friends|dms|push_subscriptions|reports|activity_progress|user_titles|user_puzzle_done|suggestions|nnue_usage|elo_history|room_creations|credit_log|moderation_flags) /.test(sql)) {
+          return { meta: {} };
         }
         throw new Error("unexpected run(): " + sql);
       },
@@ -1366,4 +1406,55 @@ test("room polling: sinceVersion/If-None-Match unchanged, version bumps on chang
   const stale = await call(db, "GET", `/api/rooms/${code}`, undefined, b.body.token,
     { headers: { "If-None-Match": etag } });
   assert.deepEqual(stale.body.room.moves, ["e2e4"]);
+});
+
+test("recovery code: register issues, reset rotates, old code dies", async () => {
+  const db = fakeDb();
+  const reg = await call(db, "POST", "/api/auth/register", { username: "recuser", password: "secret123" });
+  assert.equal(reg.status, 200);
+  assert.match(reg.body.recoveryCode, /^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$/);
+  assert.ok(!JSON.stringify(db._users).includes(reg.body.recoveryCode.replace(/-/g, "")));
+  const bad = await call(db, "POST", "/api/auth/reset-with-recovery",
+    { username: "recuser", recoveryCode: "AAAA-AAAA-AAAA-AAAA", newPassword: "newpass123" });
+  assert.equal(bad.status, 401);
+  const reset = await call(db, "POST", "/api/auth/reset-with-recovery",
+    { username: "recuser", recoveryCode: reg.body.recoveryCode.toLowerCase(), newPassword: "newpass123" });
+  assert.equal(reset.status, 200);
+  assert.ok(reset.body.recoveryCode && reset.body.recoveryCode !== reg.body.recoveryCode);
+  const reuse = await call(db, "POST", "/api/auth/reset-with-recovery",
+    { username: "recuser", recoveryCode: reg.body.recoveryCode, newPassword: "another123" });
+  assert.equal(reuse.status, 401);
+  const login = await call(db, "POST", "/api/auth/login", { username: "recuser", password: "newpass123" });
+  assert.equal(login.status, 200);
+  const me = await call(db, "GET", "/api/me", undefined, login.body.token);
+  assert.equal(me.body.hasRecoveryCode, true);
+  const regenBad = await call(db, "POST", "/api/auth/recovery-code", { password: "wrong" }, login.body.token);
+  assert.equal(regenBad.status, 401);
+  const regen = await call(db, "POST", "/api/auth/recovery-code", { password: "newpass123" }, login.body.token);
+  assert.equal(regen.status, 200);
+  assert.match(regen.body.recoveryCode, /^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$/);
+});
+
+test("delete account: password + username confirm, developer forbidden", async () => {
+  const db = fakeDb();
+  const reg = await call(db, "POST", "/api/auth/register", { username: "deluser", password: "secret123" });
+  const wrongName = await call(db, "POST", "/api/auth/delete-account",
+    { password: "secret123", confirmUsername: "nope" }, reg.body.token);
+  assert.equal(wrongName.status, 400);
+  const wrongPw = await call(db, "POST", "/api/auth/delete-account",
+    { password: "wrong", confirmUsername: "deluser" }, reg.body.token);
+  assert.equal(wrongPw.status, 401);
+  const ok = await call(db, "POST", "/api/auth/delete-account",
+    { password: "secret123", confirmUsername: "deluser" }, reg.body.token);
+  assert.equal(ok.status, 200);
+  assert.equal(db._users.length, 0);
+  const login = await call(db, "POST", "/api/auth/login", { username: "deluser", password: "secret123" });
+  assert.equal(login.status, 401);
+
+  const dev = await call(db, "POST", "/api/auth/register", { username: "devuser", password: "secret123" });
+  db._users[0].role = "developer";
+  const forbidden = await call(db, "POST", "/api/auth/delete-account",
+    { password: "secret123", confirmUsername: "devuser" }, dev.body.token);
+  assert.equal(forbidden.status, 403);
+  assert.equal(db._users.length, 1);
 });

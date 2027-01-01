@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.36.4";
+  window.__APP_VERSION = "1.36.5";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -3212,6 +3212,19 @@
       (cs.lastSyncAt ? "（" + UI.fmtTime(cs.lastSyncAt) + "）" : "");
   }
 
+  function showRecoveryCode(code) {
+    if (!code) { return; }
+    UI.openModal({
+      title: "保存你的恢复码",
+      body: '<p class="modal-text">这是你找回密码的唯一凭证，只显示这一次。账号不绑定邮箱或手机号，恢复码丢失将无法找回密码，请勿联系我们寻求找回。</p>' +
+        '<p style="font-size:20px;font-weight:700;letter-spacing:1px;text-align:center;margin:14px 0">' + esc(code) + "</p>",
+      actions: [
+        { label: "复制恢复码", cls: "ghost", keepOpen: true, onClick: function () { UI.copyText(code); } },
+        { label: "我已保存", cls: "primary" }
+      ]
+    });
+  }
+
   function renderAccount() {
     if (window.Cloud && Cloud.state && Cloud.state.available === false) {
       Cloud.probe(true).then(function () {
@@ -3258,7 +3271,16 @@
             '<div class="acct-card"><div class="field-label">修改密码</div>' +
             '<div class="field"><input class="input" id="oldPass" type="password" placeholder="原密码" autocomplete="current-password" /></div>' +
             '<div class="field"><input class="input" id="newPass" type="password" placeholder="新密码（至少 6 位）" autocomplete="new-password" /></div>' +
-            '<button class="btn" id="changePassBtn">修改密码</button></div></div>'
+            '<button class="btn" id="changePassBtn">修改密码</button></div>' +
+            '<div class="acct-card"><div class="field-label">恢复码</div>' +
+            '<p class="dim">忘记密码时凭恢复码重置。恢复码只显示一次，丢失无法找回，请勿联系我们寻求找回密码。</p>' +
+            '<div class="field"><input class="input" id="recoveryPass" type="password" placeholder="输入密码确认" autocomplete="current-password" /></div>' +
+            '<button class="btn" id="recoveryCodeBtn">生成 / 重置恢复码</button></div>' +
+            '<div class="acct-card"><div class="field-label">注销账号</div>' +
+            '<p class="dim">注销后账号与云端数据将被删除，不可恢复。</p>' +
+            '<div class="field"><input class="input" id="deletePass" type="password" placeholder="输入密码" autocomplete="current-password" /></div>' +
+            '<div class="field"><input class="input" id="deleteConfirmUser" placeholder="输入你的用户名确认" autocomplete="off" /></div>' +
+            '<button class="btn danger" id="deleteAccountBtn">注销账号</button></div></div>'
           : "") +
         "</div>";
       hydrate();
@@ -3286,6 +3308,28 @@
               UI.toast(data.error || "修改失败");
             }
           }).catch(function () { UI.toast("连不上服务器"); });
+        });
+        el("recoveryCodeBtn").addEventListener("click", function () {
+          onlineApi("/api/auth/recovery-code", "POST", { password: el("recoveryPass").value })
+            .then(function (data) {
+              if (data.ok) { el("recoveryPass").value = ""; showRecoveryCode(data.recoveryCode); }
+              else { UI.toast(data.error || "生成失败"); }
+            }).catch(function () { UI.toast("连不上服务器"); });
+        });
+        el("deleteAccountBtn").addEventListener("click", function () {
+          UI.confirm("注销账号？", "账号与云端数据将被删除，不可恢复。", "确认注销", function () {
+            onlineApi("/api/auth/delete-account", "POST", {
+              password: el("deletePass").value,
+              confirmUsername: el("deleteConfirmUser").value
+            }).then(function (data) {
+              if (data.ok) {
+                Store.logout();
+                if (window.Cloud) { Cloud.logout(); }
+                renderAccount(); renderAcctChip();
+                UI.toast("账号已注销");
+              } else { UI.toast(data.error || "注销失败"); }
+            }).catch(function () { UI.toast("连不上服务器"); });
+          }, "danger");
         });
         renderTitleBox();
         refreshNnueQuota().then(function (q) {
@@ -3373,7 +3417,12 @@
       '<div id="authConsentField" hidden><label><input type="checkbox" id="authConsent" /> 同意' +
       ' <a href="terms.html" target="_blank" rel="noopener">用户协议</a> 与' +
       ' <a href="privacy.html" target="_blank" rel="noopener">隐私协议</a></label></div>' +
+      '<div class="field" id="authRecoveryField" hidden><div class="field-label">恢复码</div>' +
+      '<input class="input" id="authRecovery" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" /></div>' +
+      '<div class="field" id="authNewPassField" hidden><div class="field-label">新密码</div>' +
+      '<input class="input" id="authNewPass" type="password" autocomplete="new-password" placeholder="至少 6 位" /></div>' +
       '<button class="btn primary block lg" id="authSubmit">登录</button>' +
+      '<p style="margin-top:10px;text-align:center"><button class="btn ghost" id="authForgot">忘记密码？用恢复码重置</button></p>' +
       '<p class="dim" id="authNote" style="margin-top:10px">正在检测云端后端…</p>' +
       "</div>";
     hydrate();
@@ -3411,17 +3460,21 @@
       el("authInviteField").hidden = mode !== "register";
       el("authConsentField").hidden = mode !== "register";
       el("authTurnstileField").hidden = mode !== "register";
+      el("authRecoveryField").hidden = mode !== "recover";
+      el("authNewPassField").hidden = mode !== "recover";
+      el("authForgot").hidden = mode === "recover";
       if (mode === "register") { loadTurnstile(); }
-      el("authSubmit").textContent = mode === "login" ? "登录" : "注册并登录";
+      el("authSubmit").textContent = mode === "login" ? "登录" : mode === "recover" ? "重置密码" : "注册并登录";
       el("authMsg").innerHTML = "";
     }
+    el("authForgot").addEventListener("click", function () { setMode("recover"); });
     el("authTabLogin").addEventListener("click", function () { setMode("login"); });
     el("authTabRegister").addEventListener("click", function () { setMode("register"); });
     if (window.Cloud) {
       Cloud.probe().then(function (available) {
         if (!el("authNote")) { return; }
         el("authNote").textContent = available
-          ? "云端账号：注册后设置、战绩与对局库会同步到云端，换设备登录即可恢复。密码至少 6 位，忘记密码无法找回，请记牢。"
+          ? "云端账号：注册后设置、战绩与对局库会同步到云端，换设备登录即可恢复。密码至少 6 位；注册时会生成恢复码，忘记密码凭恢复码重置，恢复码丢失无法找回。"
           : "当前连不上云端后端，将使用本地账号：数据只保存在本机浏览器，换设备或清缓存后账号不存在。";
         if (available) { el("authPass").placeholder = "至少 6 位"; }
       });
@@ -3438,7 +3491,29 @@
       var btn = el("authSubmit");
       btn.disabled = true;
       var btnText = btn.textContent;
-      btn.textContent = mode === "login" ? "登录中…" : "注册中…";
+      btn.textContent = mode === "login" ? "登录中…" : mode === "recover" ? "重置中…" : "注册中…";
+      if (mode === "recover") {
+        onlineApi("/api/auth/reset-with-recovery", "POST", {
+          username: username,
+          recoveryCode: el("authRecovery").value,
+          newPassword: el("authNewPass").value
+        }).then(function (data) {
+          btn.disabled = false;
+          btn.textContent = "重置密码";
+          if (!data.ok) {
+            el("authMsg").innerHTML = '<div class="form-msg err">' + esc(data.error || "重置失败") + "</div>";
+            return;
+          }
+          el("authMsg").innerHTML = '<div class="form-msg ok">密码已重置，请用新密码登录。新的恢复码请保存好。</div>';
+          setMode("login");
+          showRecoveryCode(data.recoveryCode);
+        }).catch(function () {
+          btn.disabled = false;
+          btn.textContent = "重置密码";
+          el("authMsg").innerHTML = '<div class="form-msg err">连不上服务器</div>';
+        });
+        return;
+      }
       var finish = function (res) {
         btn.disabled = false;
         btn.textContent = btnText;
@@ -3450,6 +3525,7 @@
         if (window.Cloud && Cloud.enablePush) { Cloud.enablePush(); }
         renderAccount();
         renderAcctChip();
+        if (res.recoveryCode) { showRecoveryCode(res.recoveryCode); }
       };
       var local = function () {
         return mode === "login"

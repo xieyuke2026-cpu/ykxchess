@@ -7,6 +7,9 @@
                                  （env TURNSTILE_SECRET 配置时校验 Turnstile，未配置跳过）
      POST   /api/auth/login      登录 { username, password }
      POST   /api/auth/logout     登出（吊销当前会话）
+     POST   /api/auth/recovery-code  生成/重置恢复码 { password }（只回传一次）
+     POST   /api/auth/reset-with-recovery 恢复码重置密码 { username, recoveryCode, newPassword }
+     POST   /api/auth/delete-account 注销账号 { password, confirmUsername }
      GET    /api/me              当前账号 + 云端数据
      PUT    /api/data            保存云端数据 { data, version }（乐观锁）
      POST   /api/rooms           创建联机房间 { side, timeMinutes }
@@ -88,6 +91,36 @@ function safeEqual(a, b) {
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
+}
+
+/* ---------------- 恢复码 ----------------
+   注册时生成一次性恢复码（只回传一次，库里只存 SHA-256 哈希）。
+   忘记密码时凭用户名+恢复码重置，重置后恢复码轮换。无邮箱/手机号，
+   恢复码丢失无法找回，客服不处理密码找回。 */
+const RECOVERY_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+function genRecoveryCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const chars = [...bytes].map((b) => RECOVERY_ALPHABET[b % RECOVERY_ALPHABET.length]).join("");
+  return chars.replace(/(.{4})(?=.)/g, "$1-");
+}
+function normalizeRecoveryCode(code) {
+  return String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+async function recoveryHash(code) {
+  return sha256Hex("ykx-recovery:" + normalizeRecoveryCode(code));
+}
+let accountSchemaReady = false;
+async function ensureAccountSchema(db) {
+  if (accountSchemaReady) return;
+  try { await db.prepare("ALTER TABLE users ADD COLUMN recovery_hash TEXT").run(); } catch (e) { /* 已存在或测试假库 */ }
+  accountSchemaReady = true;
+}
+async function issueRecoveryCode(db, userId) {
+  await ensureAccountSchema(db);
+  const code = genRecoveryCode();
+  await db.prepare("UPDATE users SET recovery_hash = ? WHERE id = ?")
+    .bind(await recoveryHash(code), userId).run();
+  return code;
 }
 
 /* ---------------- 校验 ---------------- */
@@ -412,6 +445,8 @@ async function handleRegister(db, request, env) {
     }
   } catch (e) { /* 列未建时忽略 */ }
   const inviteUntil = await grantInviteeReward(db, userId);
+  let recoveryCode = null;
+  try { recoveryCode = await issueRecoveryCode(db, userId); } catch (e) { /* 列未建时不阻塞注册 */ }
   const token = await createSession(db, userId);
   return json({
     ok: true,
@@ -420,6 +455,7 @@ async function handleRegister(db, request, env) {
     data: null,
     version: 0,
     updatedAt: null,
+    recoveryCode,
   });
 }
 
@@ -517,7 +553,13 @@ async function handleMe(db, request) {
   const user = await authUser(db, request);
   if (!user) return fail(401, "登录已过期，请重新登录");
   const saved = await loadData(db, user.id);
-  return json({ ok: true, user: publicUser(user), ...saved });
+  let hasRecoveryCode = false;
+  try {
+    await ensureAccountSchema(db);
+    const r = await db.prepare("SELECT recovery_hash FROM users WHERE id = ?").bind(user.id).first();
+    hasRecoveryCode = Boolean(r && r.recovery_hash);
+  } catch (e) { /* 列未建 */ }
+  return json({ ok: true, user: publicUser(user), hasRecoveryCode, ...saved });
 }
 
 async function handlePutData(db, request) {
@@ -1235,37 +1277,7 @@ async function handleAdminDeleteUser(db, request, id) {
   const { user, error } = await adminUser(db, request);
   if (error) return error;
   if (Number(id) === user.id) return fail(400, "不能删除自己");
-  const target = await db.prepare("SELECT username_lower FROM users WHERE id = ?").bind(Number(id)).first();
-  await db.prepare("DELETE FROM messages WHERE room_code IN (SELECT code FROM rooms WHERE white_id = ? OR black_id = ?)")
-    .bind(Number(id), Number(id)).run();
-  await db.prepare("DELETE FROM rooms WHERE white_id = ? OR black_id = ?").bind(Number(id), Number(id)).run();
-  await db.prepare("DELETE FROM messages WHERE user_id = ?").bind(Number(id)).run();
-  await db.prepare("DELETE FROM notifications WHERE user_id = ?").bind(Number(id)).run();
-  await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(Number(id)).run();
-  await db.prepare("DELETE FROM user_data WHERE user_id = ?").bind(Number(id)).run();
-  if (target) {
-    await db.prepare("DELETE FROM login_guard WHERE username_lower = ?").bind(target.username_lower).run();
-  }
-  for (const sql of [
-    "DELETE FROM friends WHERE user_id = ? OR friend_id = ?",
-    "DELETE FROM dms WHERE from_id = ? OR to_id = ?",
-    "DELETE FROM push_subscriptions WHERE user_id = ?",
-    "DELETE FROM reports WHERE reporter_id = ? OR target_id = ?",
-    "DELETE FROM activity_progress WHERE user_id = ?",
-    "DELETE FROM user_titles WHERE user_id = ?",
-    "DELETE FROM user_puzzle_done WHERE user_id = ?",
-    "DELETE FROM suggestions WHERE user_id = ?",
-    "DELETE FROM nnue_usage WHERE user_id = ?",
-    "DELETE FROM elo_history WHERE user_id = ?",
-    "DELETE FROM room_creations WHERE user_id = ?",
-    "UPDATE users SET invited_by = NULL WHERE invited_by = ?",
-    "DELETE FROM credit_log WHERE user_id = ?",
-    "DELETE FROM moderation_flags WHERE user_id = ?",
-  ]) {
-    const binds = (sql.match(/\?/g) || []).length;
-    await db.prepare(sql).bind(...Array(binds).fill(Number(id))).run().catch(() => {});
-  }
-  await db.prepare("DELETE FROM users WHERE id = ?").bind(Number(id)).run();
+  const target = await deleteUserData(db, Number(id));
   await adminLog(db, user.username, "删除用户", "user#" + id,
     target ? target.username_lower : "");
   return json({ ok: true });
@@ -1799,6 +1811,94 @@ async function handleChangePassword(db, request) {
 }
 
 
+
+async function handleRecoveryCode(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  const body = (await readJson(request)) || {};
+  const row = await db.prepare("SELECT salt, pass_hash, iterations FROM users WHERE id = ?").bind(user.id).first();
+  const hash = await hashPassword(String(body.password || ""), row.salt, row.iterations);
+  if (!safeEqual(hash, row.pass_hash)) return fail(401, "密码不正确");
+  const recoveryCode = await issueRecoveryCode(db, user.id);
+  return json({ ok: true, recoveryCode });
+}
+
+async function handleResetWithRecovery(db, request) {
+  const rl = await rateLimit(db, request, "recovery", 5, 600000);
+  if (rl) return fail(429, rl);
+  const body = (await readJson(request)) || {};
+  const pwErr = validatePassword(body.newPassword);
+  if (pwErr) return fail(400, pwErr);
+  const lower = String(body.username || "").trim().toLowerCase();
+  await ensureAccountSchema(db);
+  const user = await db.prepare(
+    "SELECT id, username, banned, recovery_hash FROM users WHERE username_lower = ?"
+  ).bind(lower).first();
+  const given = await recoveryHash(body.recoveryCode);
+  if (!user || !user.recovery_hash || !safeEqual(given, user.recovery_hash)) {
+    return fail(401, "用户名或恢复码不正确");
+  }
+  if (user.banned) return fail(403, "该账号已被封禁。" + APPEAL_TEXT);
+  const salt = randomHex(16);
+  const newHash = await hashPassword(body.newPassword, salt, PBKDF2_ITERATIONS);
+  await db.prepare("UPDATE users SET salt = ?, pass_hash = ?, iterations = ? WHERE id = ?")
+    .bind(salt, newHash, PBKDF2_ITERATIONS, user.id).run();
+  await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id).run();
+  await db.prepare("DELETE FROM login_guard WHERE username_lower = ?").bind(lower).run().catch(() => {});
+  const recoveryCode = await issueRecoveryCode(db, user.id);
+  return json({ ok: true, recoveryCode });
+}
+
+/* 删除用户及关联数据（admin 删除与自助注销共用） */
+async function deleteUserData(db, id) {
+  const target = await db.prepare("SELECT username_lower FROM users WHERE id = ?").bind(Number(id)).first();
+  await db.prepare("DELETE FROM messages WHERE room_code IN (SELECT code FROM rooms WHERE white_id = ? OR black_id = ?)")
+    .bind(Number(id), Number(id)).run();
+  await db.prepare("DELETE FROM rooms WHERE white_id = ? OR black_id = ?").bind(Number(id), Number(id)).run();
+  await db.prepare("DELETE FROM messages WHERE user_id = ?").bind(Number(id)).run();
+  await db.prepare("DELETE FROM notifications WHERE user_id = ?").bind(Number(id)).run();
+  await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(Number(id)).run();
+  await db.prepare("DELETE FROM user_data WHERE user_id = ?").bind(Number(id)).run();
+  if (target) {
+    await db.prepare("DELETE FROM login_guard WHERE username_lower = ?").bind(target.username_lower).run();
+  }
+  for (const sql of [
+    "DELETE FROM friends WHERE user_id = ? OR friend_id = ?",
+    "DELETE FROM dms WHERE from_id = ? OR to_id = ?",
+    "DELETE FROM push_subscriptions WHERE user_id = ?",
+    "DELETE FROM reports WHERE reporter_id = ? OR target_id = ?",
+    "DELETE FROM activity_progress WHERE user_id = ?",
+    "DELETE FROM user_titles WHERE user_id = ?",
+    "DELETE FROM user_puzzle_done WHERE user_id = ?",
+    "DELETE FROM suggestions WHERE user_id = ?",
+    "DELETE FROM nnue_usage WHERE user_id = ?",
+    "DELETE FROM elo_history WHERE user_id = ?",
+    "DELETE FROM room_creations WHERE user_id = ?",
+    "UPDATE users SET invited_by = NULL WHERE invited_by = ?",
+    "DELETE FROM credit_log WHERE user_id = ?",
+    "DELETE FROM moderation_flags WHERE user_id = ?",
+  ]) {
+    const binds = (sql.match(/\?/g) || []).length;
+    await db.prepare(sql).bind(...Array(binds).fill(Number(id))).run().catch(() => {});
+  }
+  await db.prepare("DELETE FROM users WHERE id = ?").bind(Number(id)).run();
+  return target;
+}
+
+async function handleDeleteAccount(db, request) {
+  const user = await authUser(db, request);
+  if (!user) return fail(401, "登录已过期，请重新登录");
+  if (user.role === "developer") return fail(403, "开发者账号不能自助注销");
+  const body = (await readJson(request)) || {};
+  if (String(body.confirmUsername || "").trim().toLowerCase() !== user.username.toLowerCase()) {
+    return fail(400, "请输入你的用户名以确认注销");
+  }
+  const row = await db.prepare("SELECT salt, pass_hash, iterations FROM users WHERE id = ?").bind(user.id).first();
+  const hash = await hashPassword(String(body.password || ""), row.salt, row.iterations);
+  if (!safeEqual(hash, row.pass_hash)) return fail(401, "密码不正确");
+  await deleteUserData(db, user.id);
+  return json({ ok: true });
+}
 
 async function handleRoomCancel(db, request, code) {
   const { user, row, error } = await roomForParticipant(db, request, code);
@@ -3553,7 +3653,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.36.4", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
+    return json({ ok: true, service: "ykx-chess", version: "1.36.5", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
   }
   if (path === "/api/config" && request.method === "GET") {
     return json({ ok: true, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
@@ -3759,6 +3859,9 @@ export async function onRequest(context) {
     }
     if (path === "/api/notifications/read" && request.method === "POST") return await handleNotificationsRead(env.DB, request);
     if (path === "/api/auth/change-password" && request.method === "POST") return await handleChangePassword(env.DB, request);
+    if (path === "/api/auth/recovery-code" && request.method === "POST") return await handleRecoveryCode(env.DB, request);
+    if (path === "/api/auth/reset-with-recovery" && request.method === "POST") return await handleResetWithRecovery(env.DB, request);
+    if (path === "/api/auth/delete-account" && request.method === "POST") return await handleDeleteAccount(env.DB, request);
     const roomMatch = path.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(move|resign|draw|rematch|spectate|chat|cancel))?$/);
     if (roomMatch) {
       const code = roomMatch[1];
