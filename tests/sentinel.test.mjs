@@ -200,6 +200,25 @@ test("sentinel analytics, risk, scan rules, ai feedback", { skip: !DatabaseSync 
     assert.equal(risk.body.aiFeedback.flags.agreementRate, 50);
     assert.equal(risk.body.aiFeedback.reports.agree, 1);
     assert.equal(risk.body.aiFeedback.overall.resolved, 3);
+
+    // 算法分析：规则命中/确认率/误报率/风险分布/AI趋势
+    const algo = await call("/api/admin/algorithm", "GET", undefined, devToken);
+    assert.equal(algo.status, 200);
+    assert.ok(algo.body.totals.total >= 5);
+    assert.ok(algo.body.rules.length >= 2);
+    assert.ok(algo.body.rules.every((r) => typeof r.total === "number"));
+    assert.equal(algo.body.riskDistribution.length, 3);
+    assert.ok(Array.isArray(algo.body.aiTrend));
+    const algoNoAuth = await call("/api/admin/algorithm");
+    assert.notEqual(algoNoAuth.status, 200);
+
+    // AI 全局分析：未绑定 Key 时 GET 历史为空、POST 报错不崩
+    const ag = await call("/api/admin/ai-global", "GET", undefined, devToken);
+    assert.equal(ag.status, 200);
+    assert.equal(ag.body.bound, false);
+    assert.deepEqual(ag.body.reports, []);
+    const agPost = await call("/api/admin/ai-global", "POST", { days: 30 }, devToken);
+    assert.equal(agPost.status, 400);
   } finally {
     sql.close();
   }

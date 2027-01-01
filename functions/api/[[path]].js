@@ -4232,6 +4232,157 @@ async function handleAdminAiReview(db, request) {
   }
 }
 
+/* ---- 哨兵：审查算法效果分析 + AI 全局分析报告 ---- */
+const FLAG_KIND_LABELS = {
+  abnormal_game: "异常对局", abnormal_account: "异常账号", manual_review: "人工复盘",
+};
+async function buildAlgorithmStats(db) {
+  const flags = await safeAll(db,
+    "SELECT kind, status, deduct, ai_review, ai_review_at, created_at " +
+    "FROM moderation_flags ORDER BY id DESC LIMIT 2000");
+  const byKind = new Map();
+  const trendMap = new Map();
+  for (const f of flags) {
+    if (!byKind.has(f.kind)) byKind.set(f.kind, {
+      kind: f.kind, label: FLAG_KIND_LABELS[f.kind] || f.kind,
+      total: 0, pending: 0, confirmed: 0, ignored: 0,
+      aiReviewed: 0, aiResolved: 0, aiAgree: 0, deductSum: 0,
+    });
+    const k = byKind.get(f.kind);
+    k.total++;
+    if (f.status === "pending") k.pending++;
+    else if (f.status === "confirmed") { k.confirmed++; k.deductSum += Math.abs(f.deduct || 0); }
+    else if (f.status === "ignored") k.ignored++;
+    const ai = parseAiReview(f.ai_review);
+    if (ai) {
+      k.aiReviewed++;
+      if (f.status === "confirmed" || f.status === "ignored") {
+        k.aiResolved++;
+        const agree = Boolean(ai.abnormal) === (f.status === "confirmed");
+        if (agree) k.aiAgree++;
+        if (f.ai_review_at) {
+          const label = dayIndexLabel(beijingDayIndex(f.ai_review_at));
+          if (!trendMap.has(label)) trendMap.set(label, { date: label, resolved: 0, agree: 0 });
+          const t = trendMap.get(label);
+          t.resolved++; if (agree) t.agree++;
+        }
+      }
+    }
+  }
+  const pct = (a, n) => (n ? Math.round((a / n) * 1000) / 10 : null);
+  const rules = [...byKind.values()].map((k) => {
+    const resolved = k.confirmed + k.ignored;
+    return { ...k, resolved,
+      confirmRate: pct(k.confirmed, resolved),
+      falsePositiveRate: pct(k.ignored, resolved),
+      avgDeduct: k.confirmed ? Math.round((k.deductSum / k.confirmed) * 10) / 10 : null,
+      aiAgreementRate: pct(k.aiAgree, k.aiResolved) };
+  }).sort((a, b) => b.total - a.total);
+  const totals = rules.reduce((acc, r) => ({
+    total: acc.total + r.total, pending: acc.pending + r.pending,
+    confirmed: acc.confirmed + r.confirmed, ignored: acc.ignored + r.ignored,
+    aiReviewed: acc.aiReviewed + r.aiReviewed,
+  }), { total: 0, pending: 0, confirmed: 0, ignored: 0, aiReviewed: 0 });
+  totals.resolved = totals.confirmed + totals.ignored;
+  totals.confirmRate = pct(totals.confirmed, totals.resolved);
+  totals.falsePositiveRate = pct(totals.ignored, totals.resolved);
+  const risk = await buildRiskList(db);
+  const riskDist = [
+    { label: "高风险 ≥60", count: risk.filter((r) => r.score >= 60).length },
+    { label: "中风险 35-59", count: risk.filter((r) => r.score >= 35 && r.score < 60).length },
+    { label: "低风险 1-34", count: risk.filter((r) => r.score > 0 && r.score < 35).length },
+  ];
+  const trend = [...trendMap.values()].sort((a, b) => (a.date < b.date ? -1 : 1))
+    .slice(-30).map((t) => ({ ...t, agreementRate: pct(t.agree, t.resolved) }));
+  const [aiFeedback, reportRow] = await Promise.all([
+    aiFeedbackStats(db),
+    safeFirst(db, "SELECT SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) AS open, " +
+      "SUM(CASE WHEN status!='open' THEN 1 ELSE 0 END) AS closed, COUNT(*) AS total FROM reports"),
+  ]);
+  return { ok: true, generatedAt: Date.now(), rules, totals, riskDistribution: riskDist,
+    riskTop: risk.slice(0, 10).map((r) => ({ id: r.id, username: r.username,
+      nickname: r.nickname, score: r.score, level: r.level, reasons: r.reasons })),
+    aiTrend: trend, aiFeedback,
+    reports: { open: Number(reportRow && reportRow.open) || 0,
+      closed: Number(reportRow && reportRow.closed) || 0,
+      total: Number(reportRow && reportRow.total) || 0 } };
+}
+async function handleAdminAlgorithm(db, request) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  return json(await buildAlgorithmStats(db));
+}
+
+const AI_GLOBAL_KEY = "sentinel_ai_global_reports";
+async function loadAiGlobalReports(db) {
+  const row = await db.prepare("SELECT value FROM settings WHERE key = ?")
+    .bind(AI_GLOBAL_KEY).first().catch(() => null);
+  if (!row || !row.value) return [];
+  try { const v = JSON.parse(row.value); return Array.isArray(v) ? v : []; }
+  catch (e) { return []; }
+}
+async function handleAdminAiGlobal(db, request) {
+  const { user, error } = await adminUser(db, request);
+  if (error) return error;
+  const cfg = await loadAiConfig(db);
+  if (request.method === "GET") {
+    return json({ ok: true, bound: Boolean(cfg.apiKey), model: cfg.model,
+      reports: await loadAiGlobalReports(db) });
+  }
+  if (!cfg.apiKey) {
+    return fail(400, "尚未绑定 DeepSeek API Key：请先在「信誉与异常」页的 AI 评审设置里填入 Key 并保存");
+  }
+  const body = (await readJson(request)) || {};
+  const days = [7, 14, 30, 90].includes(Number(body.days)) ? Number(body.days) : 30;
+  const [analytics, algorithm] = await Promise.all([
+    buildAnalytics(db, days), buildAlgorithmStats(db)]);
+  const snapshot = {
+    rangeDays: days, summary: analytics.summary, elo: analytics.elo,
+    retention: { eligible: analytics.retention.eligible,
+      returned7d: analytics.retention.returned7d, rate: analytics.retention.rate },
+    activity: analytics.activity, flags: analytics.flags, reports: analytics.reports,
+    creditDistribution: analytics.creditDistribution,
+    resultDistribution: analytics.resultDistribution,
+    dailyTail: analytics.daily.slice(-14),
+    algorithm: { totals: algorithm.totals, rules: algorithm.rules,
+      riskDistribution: algorithm.riskDistribution,
+      aiFeedback: algorithm.aiFeedback,
+      riskTop: algorithm.riskTop.map((r) => ({ username: r.username, score: r.score, reasons: r.reasons })) },
+  };
+  const prompt = "你是一个小型国际象棋网站（ykx-chess，初中生 vibe coding 作品，用户量很小）的运营与风控分析师。" +
+    "下面是近 " + days + " 天的聚合数据（JSON）。请用中文给出洞察与建议。注意样本很小，不要夸大，不要编造数据里没有的事实；" +
+    "日活/留存是下限估算。只给建议，不要提出自动封禁/自动扣分等自动处置。\n\n" +
+    JSON.stringify(snapshot) +
+    "\n\n只输出一个 JSON 对象，不要输出其它文字，格式：" +
+    '{"summary":"一两句总体判断","insights":["洞察1","洞察2","洞察3"],' +
+    '"risks":["风险或异常点"],"suggestions":["可执行建议，按优先级"]}。' +
+    "insights 3-6 条，risks 0-4 条，suggestions 3-6 条，每条一句话。";
+  let parsed;
+  try { parsed = await callAiModel(cfg, prompt); }
+  catch (e) {
+    if (e && e.status) return fail(e.status, e.message);
+    return fail(502, "AI 全局分析失败，请重试");
+  }
+  const cleanList = (v, n) => (Array.isArray(v) ? v : [])
+    .map((x) => String(x || "").slice(0, 300)).filter(Boolean).slice(0, n);
+  const report = {
+    id: Date.now().toString(36),
+    createdAt: Date.now(), actor: user.username, rangeDays: days, model: cfg.model,
+    summary: String(parsed.summary || "").slice(0, 600),
+    insights: cleanList(parsed.insights, 6),
+    risks: cleanList(parsed.risks, 4),
+    suggestions: cleanList(parsed.suggestions, 6),
+    snapshotSummary: analytics.summary,
+  };
+  const reports = [report, ...(await loadAiGlobalReports(db))].slice(0, 20);
+  await db.prepare(
+    "INSERT INTO settings (key, value) VALUES (?, ?) " +
+    "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+  ).bind(AI_GLOBAL_KEY, JSON.stringify(reports)).run();
+  await adminLog(db, user.username, "AI 全局分析", "", "近" + days + "天");
+  return json({ ok: true, report, reports });
+}
+
 
 
 /* ---------------- NNUE 每日额度（普通 2 局 / 会员 5 局 / 开发者不限） ---------------- */
@@ -4302,7 +4453,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.37.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
+    return json({ ok: true, service: "ykx-chess", version: "1.37.1", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
   }
   if (path === "/api/config" && request.method === "GET") {
     return json({ ok: true, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
@@ -4326,6 +4477,8 @@ export async function onRequest(context) {
     if (path === "/api/admin/stats" && request.method === "GET") return await handleAdminStats(env.DB, request);
     if (path === "/api/admin/analytics" && request.method === "GET") return await handleAdminAnalytics(env.DB, request);
     if (path === "/api/admin/risk" && request.method === "GET") return await handleAdminRisk(env.DB, request);
+    if (path === "/api/admin/algorithm" && request.method === "GET") return await handleAdminAlgorithm(env.DB, request);
+    if (path === "/api/admin/ai-global") return await handleAdminAiGlobal(env.DB, request);
     const adminDetailMatch = path.match(/^\/api\/admin\/users\/(\d+)\/detail$/);
     if (adminDetailMatch && request.method === "GET") return await handleAdminUserDetail(env.DB, request, adminDetailMatch[1]);
     if (path === "/api/admin/broadcast" && request.method === "POST") return await handleAdminBroadcast(env.DB, request);
