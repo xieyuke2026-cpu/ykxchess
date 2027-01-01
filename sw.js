@@ -7,7 +7,7 @@ const CORE = [".", "index.html", "terms.html", "privacy.html", "license.html",
   "assets/js/icons.js" + V, "assets/js/content.js" + V, "assets/js/engine.js" + V,
   "assets/js/store.js" + V, "assets/js/cloud.js" + V, "assets/js/engine-client.js" + V,
   "assets/js/engine-worker.js" + V, "assets/js/ui.js" + V, "assets/js/app.js" + V,
-  "assets/js/i18n.js" + V, "assets/js/review.js" + V,
+  "assets/js/i18n.js" + V, "assets/js/review.js" + V, "assets/js/legal.js" + V,
   ...["wK","wQ","wR","wB","wN","wP","bK","bQ","bR","bB","bN","bP"]
     .map((c) => "assets/pieces/chessnut/" + c + ".svg")];
 self.addEventListener("install", (e) => {
