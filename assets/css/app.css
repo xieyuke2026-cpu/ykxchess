@@ -1202,9 +1202,9 @@ html[data-theme="light"] .home-card { background: rgba(255,252,246,.9); }
   .acct-grid { grid-template-columns: 1fr 1fr; }
   #accountBody > .panel { padding: 22px 24px; }
 
-  /* 设置：分组卡 2 列 */
-  #settingsBody { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
-  #settingsBody > .panel { margin: 0; padding: 18px 20px; }
+  /* 设置：分组卡 2 列瀑布流（避免长短卡同行留白） */
+  #settingsBody { columns: 2; column-gap: 16px; }
+  #settingsBody > .panel { margin: 0 0 16px; padding: 18px 20px; break-inside: avoid; }
 
   /* 谜题/残局：列数铺满 */
   #endgameList { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
