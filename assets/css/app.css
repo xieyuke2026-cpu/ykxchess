@@ -383,7 +383,11 @@ html[data-theme="dark"] .panel::after { background: linear-gradient(180deg, rgba
   top: 72px;
 }
 .board-area { display: flex; justify-content: center; }
-.board { touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+.board { touch-action: none; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+html[data-allow-zoom="true"] .board { touch-action: manipulation; }
+.legal-links { padding: 12px 24px 48px; text-align: center; font-size: 13px; color: var(--dim); }
+.legal-links a, #authConsentField a, #settingsBody a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+#authConsentField:not([hidden]) { margin: 12px 0; font-size: 14px; }
 .board-shell {
   position: relative;
   display: grid;
