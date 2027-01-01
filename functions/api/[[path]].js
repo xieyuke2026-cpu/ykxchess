@@ -115,7 +115,7 @@ async function readJson(request) {
 
 /* IP 限流：注册/登录/加入房间防刷 */
 async function rateLimit(db, request, action, limit, windowMs) {
-  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const ip = await sha256Hex("ykx-ip:" + (request.headers.get("CF-Connecting-IP") || "unknown"));
   const now = Date.now();
   try {
     const row = await db.prepare(
@@ -3197,7 +3197,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.33.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.34.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");

@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.33.0";
+  window.__APP_VERSION = "1.34.0";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -2945,6 +2945,9 @@
       (localStorage.getItem("ykx-chess.showOnline") === "0" ? "" : "checked") +
       ' /> 显示我的在线状态</label></div></div>' +
       '<div class="panel"><div class="sec"><h3>外观</h3>' +
+      '<label style="display:flex;gap:8px;align-items:center;padding:6px 0"><input type="checkbox" id="setAllowZoom" ' +
+      (localStorage.getItem("ykx-chess.allowZoom") === "1" ? "checked" : "") +
+      ' /> 允许缩放</label><p class="dim">开启后可使用浏览器缩放。</p>' +
       UI.toggleRow("setDark", "深色模式", "深色界面，适合夜间", s.darkMode) +
       UI.toggleRow("setMotion", "动画", "界面过渡动画", s.animationsEnabled) +
       '<div class="field"><div class="field-label">棋盘材质</div>' +
@@ -2986,6 +2989,7 @@
       UI.kv("项目", "ykx-chess") +
       UI.kv("引擎模式", EC.mode === "worker" ? "Web Worker" : "主线程（兜底）") +
       '<p class="dim">素材授权见仓库 ATTRIBUTIONS.md；代码采用 MIT 许可证。</p>' +
+      '<p><a href="terms.html" target="_blank" rel="noopener">用户协议</a> · <a href="privacy.html" target="_blank" rel="noopener">隐私协议</a></p>' +
       "</div></div>";
     hydrate();
     var onlineToggle = el("setShowOnline");
@@ -3017,6 +3021,10 @@
     toggle("setLegal", "showLegalMoves");
     toggle("setCoords", "showCoords");
     toggle("setThinking", "showThinkingBar");
+    el("setAllowZoom").addEventListener("change", function () {
+      localStorage.setItem("ykx-chess.allowZoom", this.checked ? "1" : "0");
+      location.reload();
+    });
     toggle("setSound", "soundEnabled", function () { beep(660, 90); });
     toggle("setFlip", "boardFlip");
     toggle("setHeat", "openingHeatEnabled");
@@ -3259,6 +3267,9 @@
       '<input class="input" id="authConfirm" type="password" autocomplete="new-password" /></div>' +
       '<div class="field" id="authInviteField" hidden><div class="field-label">邀请人 UID（可选）</div>' +
       '<input class="input" id="authInvite" inputmode="numeric" maxlength="6" placeholder="6 位 UID" /></div>' +
+      '<div id="authConsentField" hidden><label><input type="checkbox" id="authConsent" /> 同意' +
+      ' <a href="terms.html" target="_blank" rel="noopener">用户协议</a> 与' +
+      ' <a href="privacy.html" target="_blank" rel="noopener">隐私协议</a></label></div>' +
       '<button class="btn primary block lg" id="authSubmit">登录</button>' +
       '<p class="dim" id="authNote" style="margin-top:10px">正在检测云端后端…</p>' +
       "</div>";
@@ -3271,6 +3282,7 @@
       el("authNickField").hidden = mode !== "register";
       el("authConfirmField").hidden = mode !== "register";
       el("authInviteField").hidden = mode !== "register";
+      el("authConsentField").hidden = mode !== "register";
       el("authSubmit").textContent = mode === "login" ? "登录" : "注册并登录";
       el("authMsg").innerHTML = "";
     }
@@ -3286,6 +3298,10 @@
       });
     }
     function submit() {
+      if (mode === "register" && !el("authConsent").checked) {
+        el("authMsg").innerHTML = '<div class="form-msg err">请先同意用户协议与隐私协议</div>';
+        return;
+      }
       var username = el("authUser").value;
       var password = el("authPass").value;
       var confirm = el("authConfirm").value;

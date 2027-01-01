@@ -10,6 +10,11 @@
   var ONBOARDED_KEY = "ykx-chess.onboarded";
 
   var DICT = {
+    "允许缩放": "Allow zoom",
+    "开启后可使用浏览器缩放。": "Enable browser zoom for accessibility.",
+    "用户协议": "Terms of Service", "隐私协议": "Privacy Policy",
+    "同意": "I agree to", "与": "and",
+    "请先同意用户协议与隐私协议": "Please accept the Terms of Service and Privacy Policy first.",
     "课程": "Course", "入门课程": "Beginner Course",
     "一节一节学：看讲解，刷练习，通关解锁下一节。": "Learn step by step: read the lesson, solve the practice puzzles, unlock the next lesson.",
     "一节一节学，刷题通关解锁下一节。": "Learn step by step and unlock lessons by solving puzzles.",
