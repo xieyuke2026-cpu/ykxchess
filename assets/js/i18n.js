@@ -22,7 +22,7 @@
     "导入文件太大了（上限 1MB）": "Import file is too large (1MB limit)",
     "允许缩放": "Allow zoom",
     "开启后可使用浏览器缩放。": "Enable browser zoom for accessibility.",
-    "用户协议": "Terms of Service", "隐私协议": "Privacy Policy",
+    "用户协议": "Terms of Service", "隐私协议": "Privacy Policy", "开源许可与致谢": "License & Credits",
     "同意": "I agree to", "与": "and",
     "请先同意用户协议与隐私协议": "Please accept the Terms of Service and Privacy Policy first.",
     "保存你的恢复码": "Save your recovery code",

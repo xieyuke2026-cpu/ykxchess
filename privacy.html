@@ -4,33 +4,114 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>隐私协议 · Privacy Policy | ykxchess</title>
-  <link rel="stylesheet" href="assets/css/legal.css?v=1.36.5">
+  <link rel="stylesheet" href="assets/css/legal.css?v=1.36.6">
 </head>
 <body>
   <main>
-    <nav><a href="./">← 返回首页 · Home</a> <a href="terms.html">用户协议 · Terms</a></nav>
+    <nav><a href="./">← 返回首页 · Home</a> <a href="terms.html">用户协议 · Terms</a> <a href="license.html">开源许可与致谢 · License</a></nav>
     <h1>隐私协议 <small>Privacy Policy</small></h1>
-    <h2>收集的数据</h2>
-    <p>注册时收集用户名、昵称及密码哈希，并生成恢复码（服务器只保存其哈希，明文只在生成时显示一次）。使用账号功能时保存棋局、战绩、设置和云同步数据。为防止滥用，我们使用 IP 哈希进行限流和异常检测，不在应用数据库中保存明文 IP。开启推送后会保存浏览器推送订阅信息。联机聊天、好友和举报等功能也会处理你提交的内容。</p>
-    <h2>数据用途与存储</h2>
-    <p>数据用于提供账号、对局、同步、通知和社区管理服务。云端数据存储在 Cloudflare D1，本地偏好也可能保存在浏览器中。我们不收集注册邮箱或手机号，不出售用户数据。我们使用 Cloudflare Web Analytics 做匿名访问统计（访问量、来源、设备类型等汇总数据），不使用 cookie，不追踪个人。Cloudflare 等服务提供商可能为运行服务处理网络请求。启用 AI 审核时，相关举报和对局内容可能发送至配置的模型服务商供审核参考。</p>
-    <h2>删除账号</h2>
-    <p>登录后可在账号页自助注销：输入密码并输入用户名确认后，账号、云同步数据、好友、私信、通知与推送订阅等关联数据将被删除且不可恢复。无法登录时也可通过 <a href="mailto:ykxstudio@muse.ai">ykxstudio@muse.ai</a> 联系维护者并提供用户名核实身份；请勿发送密码或恢复码。账号不绑定邮箱或手机号，恢复码丢失将无法找回密码，请勿联系我们寻求找回密码。你也可以清除浏览器中的本地数据。为处理申诉或维护安全，必要的管理记录可能保留。</p>
-    <h2>联系</h2>
-    <p>隐私问题请发送至 <a href="mailto:ykxstudio@muse.ai">ykxstudio@muse.ai</a>。一般问题可通过 <a href="https://github.com/xieyuke2026-cpu/ykxchess/issues">GitHub Issues</a> 反馈，请勿公开个人数据。</p>
+    <p>更新日期：2027 年 1 月 1 日。本协议说明 ykxchess 收集哪些数据、如何使用与存储，以及你拥有的权利。</p>
+
+    <h2>1. 收集的数据</h2>
+    <ul>
+      <li><strong>账号数据</strong>：用户名、昵称、头像选择、密码哈希（不明文保存密码）；注册时生成的恢复码仅保存哈希，明文只显示一次。</li>
+      <li><strong>对局与战绩</strong>：联机对局记录（走法、结果、ELO 变化）、谜题完成记录、课程进度、活动与头衔进度、信誉分与变动记录。</li>
+      <li><strong>云同步数据</strong>：登录后同步的设置、对局库、开局热力与课程进度等快照。</li>
+      <li><strong>社交内容</strong>：好友关系、私信、联机聊天、举报与建议中你提交的内容；在线状态与最后活跃时间（可在设置中隐藏在线状态）。</li>
+      <li><strong>安全数据</strong>：为限流、防刷注册与异常检测，我们保存 IP 地址的哈希值，不在应用数据库中保存明文 IP；登录失败记录用于账号锁定保护。</li>
+      <li><strong>推送订阅</strong>：开启浏览器推送后保存推送订阅信息（端点与密钥），用于发送好友、私信、挑战等通知；关闭推送后可删除。</li>
+      <li><strong>访问统计</strong>：使用 Cloudflare Web Analytics 收集匿名汇总数据（访问量、来源、国家/地区、设备与浏览器类型），不使用 cookie，不追踪个人。</li>
+    </ul>
+    <p>我们不收集注册邮箱、手机号、真实姓名、身份证件或支付信息，也不要求提供位置信息。</p>
+
+    <h2>2. 数据用途</h2>
+    <p>数据仅用于提供账号登录、联机对局、ELO 与排行榜、云同步、通知推送、活动奖励发放、社区管理（举报处理、信誉与封禁）以及防滥用与安全保护。我们不出售用户数据，不投放广告，不将数据用于与服务无关的营销。</p>
+
+    <h2>3. 存储位置</h2>
+    <p>云端数据存储在 Cloudflare D1 数据库，网站与接口运行于 Cloudflare Pages。本地偏好、设置与未登录时的对局数据保存在你的浏览器 localStorage 中；登录令牌保存在浏览器本地存储并以 cookie 备份（30 天有效）。清除浏览器数据会删除本地副本，不影响云端账号数据。</p>
+
+    <h2>4. 第三方服务</h2>
+    <ul>
+      <li><strong>Cloudflare</strong>：提供托管、数据库、CDN 与 Web Analytics 匿名统计；为运行服务会处理网络请求（如 IP 地址与请求日志），遵循其隐私政策。</li>
+      <li><strong>Cloudflare Turnstile</strong>：注册时的人机验证，可能处理浏览器与网络特征以区分真人与机器人。</li>
+      <li><strong>AI 审核模型服务商</strong>：启用 AI 审核时，相关举报内容与对局记录可能发送至维护者配置的模型服务商（当前为 DeepSeek 兼容接口）供审核参考；不发送密码、恢复码或推送订阅信息。AI 结论仅供参考，处罚由维护者决定。</li>
+      <li><strong>itch.io / GitHub Pages</strong>：在 itch.io 嵌入版或 GitHub Pages 镜像访问时，相应平台可能按其政策记录访问日志；账号数据仍存储于我们的 Cloudflare 后端。</li>
+    </ul>
+
+    <h2>5. 数据保留</h2>
+    <p>账号数据在账号存续期间保留。注销账号后，账号、云同步、好友、私信、通知与推送订阅等关联数据将被删除；历史对局可能以匿名形式保留，为处理申诉与维护安全所必需的管理记录可能保留一段时间。安全日志（IP 哈希、限流记录）会定期清理。备份中的数据会在备份轮换后清除。</p>
+
+    <h2>6. 你的权利</h2>
+    <ul>
+      <li><strong>导出</strong>：可在设置中导出设置 JSON 与对局库 JSON，对局可导出 PGN。</li>
+      <li><strong>修改</strong>：可在账号页修改昵称、头像、密码与恢复码，设置中调整在线状态可见性等偏好。</li>
+      <li><strong>注销</strong>：登录后可在账号页自助注销（输入密码并输入用户名确认），删除不可恢复。无法登录时可通过 <a href="mailto:ykxstudio@muse.ai">ykxstudio@muse.ai</a> 联系维护者并提供用户名核实身份；请勿发送密码或恢复码。</li>
+      <li><strong>本地数据</strong>：可随时在设置中清除本地数据，或清除浏览器站点数据。</li>
+    </ul>
+    <p>账号不绑定邮箱或手机号，恢复码丢失将无法找回密码，请勿联系我们寻求找回密码。</p>
+
+    <h2>7. Cookie 与本地存储</h2>
+    <p>我们不使用广告或跨站追踪 cookie。登录令牌备份 cookie 与 localStorage 仅用于保持登录状态与保存你的设置、对局和偏好。Cloudflare Web Analytics 不使用 cookie。Turnstile 可能使用其必要的技术存储以完成人机验证。</p>
+
+    <h2>8. 儿童隐私</h2>
+    <p>本服务不面向 13 岁以下儿童主动收集个人信息，也不要求未成年人提供额外资料。未成年用户应在监护人指导下使用，不要在聊天中透露个人隐私。如发现未成年人未经监护人同意注册，监护人可联系我们删除账号。</p>
+
+    <h2>9. 协议变更与联系</h2>
+    <p>本协议更新后将在本页发布并注明日期；重大变更会通过站内公告提示。隐私问题请发送至 <a href="mailto:ykxstudio@muse.ai">ykxstudio@muse.ai</a>；一般问题可通过 <a href="https://github.com/xieyuke2026-cpu/ykxchess/issues">GitHub Issues</a> 反馈，请勿公开个人数据。</p>
+
     <hr>
     <section lang="en">
       <h2>Privacy Policy</h2>
-      <h3>Data collected</h3>
-      <p>Registration collects your username, nickname and a password hash, and generates a recovery code (only its hash is stored; the code itself is shown once when generated). Account features store games, results, settings and cloud sync data. We use IP hashes for rate limiting and abuse detection and do not store plaintext IP addresses in the application database. If you enable push, we store browser push subscription details. Online chat, friends and reports also process content you submit.</p>
-      <h3>Use and storage</h3>
-      <p>Data supports accounts, games, sync, notifications and community moderation. Cloud data is stored in Cloudflare D1, and local preferences may be stored in your browser. We do not collect email addresses or phone numbers for registration and do not sell user data. We use Cloudflare Web Analytics for anonymous, aggregated visit statistics (page views, referrers, device types); it uses no cookies and does not track individuals. Service providers such as Cloudflare may process network requests to operate the service. When AI review is enabled, relevant reports and game content may be sent to the configured model provider for review.</p>
-      <h3>Account deletion</h3>
-      <p>Signed-in users can delete their account on the account page by entering their password and username to confirm; the account, cloud sync data, friends, messages, notifications and push subscriptions are then deleted permanently. If you cannot sign in, email <a href="mailto:ykxstudio@muse.ai">ykxstudio@muse.ai</a> with your username for verification; never send your password or recovery code. Accounts are not linked to email or phone numbers, and a lost recovery code means your password cannot be recovered — please do not contact us for password recovery. You can also clear local browser data. Necessary moderation records may be retained for appeals or security.</p>
-      <h3>Contact</h3>
-      <p>For privacy questions, email <a href="mailto:ykxstudio@muse.ai">ykxstudio@muse.ai</a>. General questions can go to <a href="https://github.com/xieyuke2026-cpu/ykxchess/issues">GitHub Issues</a>. Do not post personal data publicly.</p>
+      <p>Last updated: January 1, 2027. This policy explains what data ykxchess collects, how it is used and stored, and the rights you have.</p>
+
+      <h3>1. Data we collect</h3>
+      <ul>
+        <li><strong>Account data</strong>: username, nickname, avatar choice, and a password hash (passwords are never stored in plain text). The recovery code generated at registration is stored only as a hash and shown once.</li>
+        <li><strong>Games and records</strong>: online game records (moves, results, ELO changes), puzzle completions, course progress, event and title progress, credit score and its change history.</li>
+        <li><strong>Cloud sync data</strong>: snapshots of settings, game library, opening heat and course progress synced while signed in.</li>
+        <li><strong>Social content</strong>: friends, direct messages, online chat, reports and suggestions you submit; online status and last-active time (online visibility can be hidden in settings).</li>
+        <li><strong>Security data</strong>: hashed IP addresses for rate limiting, registration abuse prevention and anomaly detection; plaintext IP addresses are not stored in the application database. Failed login records support account lockout protection.</li>
+        <li><strong>Push subscriptions</strong>: if you enable browser push, we store the subscription endpoint and keys to send friend, message and challenge notifications; you can remove it by disabling push.</li>
+        <li><strong>Visit statistics</strong>: Cloudflare Web Analytics collects anonymous, aggregated data (page views, referrers, country/region, device and browser types) with no cookies and no individual tracking.</li>
+      </ul>
+      <p>We do not collect registration email addresses, phone numbers, real names, identity documents or payment information, and we do not request location.</p>
+
+      <h3>2. How data is used</h3>
+      <p>Data is used only to provide sign-in, online games, ELO and leaderboards, cloud sync, push notifications, event rewards, community moderation (reports, credit and bans), and abuse prevention and security. We do not sell user data, show advertising, or use data for unrelated marketing.</p>
+
+      <h3>3. Where data is stored</h3>
+      <p>Cloud data is stored in a Cloudflare D1 database; the site and API run on Cloudflare Pages. Local preferences, settings and signed-out game data are kept in your browser's localStorage; the sign-in token is kept in browser storage with a cookie backup (valid 30 days). Clearing browser data removes the local copy but not your cloud account.</p>
+
+      <h3>4. Third-party services</h3>
+      <ul>
+        <li><strong>Cloudflare</strong>: hosting, database, CDN and anonymous Web Analytics; it processes network requests (such as IP addresses and request logs) to operate the service, under its own privacy policy.</li>
+        <li><strong>Cloudflare Turnstile</strong>: human verification at registration, which may process browser and network signals to distinguish people from bots.</li>
+        <li><strong>AI review model provider</strong>: when AI review is enabled, relevant report content and game records may be sent to the maintainer-configured model provider (currently a DeepSeek-compatible API) for review. Passwords, recovery codes and push subscriptions are never sent. AI output only advises; penalties are decided by the maintainer.</li>
+        <li><strong>itch.io / GitHub Pages</strong>: when you use the itch.io embed or the GitHub Pages mirror, those platforms may log visits under their own policies; account data still lives in our Cloudflare backend.</li>
+      </ul>
+
+      <h3>5. Data retention</h3>
+      <p>Account data is kept while the account exists. After deletion, the account, cloud sync data, friends, messages, notifications and push subscriptions are deleted; past games may remain anonymized, and moderation records needed for appeals and security may be kept for a period. Security logs (IP hashes, rate-limit records) are cleaned up periodically, and data in backups is removed as backups rotate.</p>
+
+      <h3>6. Your rights</h3>
+      <ul>
+        <li><strong>Export</strong>: export settings JSON and game library JSON in settings, and games as PGN.</li>
+        <li><strong>Modify</strong>: change nickname, avatar, password and recovery code on the account page, and preferences such as online visibility in settings.</li>
+        <li><strong>Delete</strong>: signed-in users can delete their account on the account page (password plus username confirmation); deletion is permanent. If you cannot sign in, email <a href="mailto:ykxstudio@muse.ai">ykxstudio@muse.ai</a> with your username for verification; never send your password or recovery code.</li>
+        <li><strong>Local data</strong>: clear local data in settings, or clear the browser's site data, at any time.</li>
+      </ul>
+      <p>Accounts are not linked to email or phone numbers, and a lost recovery code means your password cannot be recovered — please do not contact us for password recovery.</p>
+
+      <h3>7. Cookies and local storage</h3>
+      <p>We use no advertising or cross-site tracking cookies. The sign-in token backup cookie and localStorage exist only to keep you signed in and store your settings, games and preferences. Cloudflare Web Analytics uses no cookies. Turnstile may use its own necessary technical storage to complete human verification.</p>
+
+      <h3>8. Children's privacy</h3>
+      <p>The service does not knowingly collect personal information from children under 13 and asks minors for no extra information. Minors should use the service under a guardian's guidance and never share personal information in chat. If a minor registered without guardian consent, a guardian may contact us to delete the account.</p>
+
+      <h3>9. Changes and contact</h3>
+      <p>Updates are published on this page with a new date; major changes are announced in-app. For privacy questions, email <a href="mailto:ykxstudio@muse.ai">ykxstudio@muse.ai</a>. General questions can go to <a href="https://github.com/xieyuke2026-cpu/ykxchess/issues">GitHub Issues</a>; do not post personal data publicly.</p>
     </section>
-    <footer><a href="terms.html">用户协议 · Terms of Service</a></footer>
+    <footer><a href="terms.html">用户协议 · Terms of Service</a> · <a href="license.html">开源许可与致谢 · License &amp; Credits</a></footer>
   </main>
 </body>
 </html>

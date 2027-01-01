@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.36.5";
+  window.__APP_VERSION = "1.36.6";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -3085,7 +3085,7 @@
       UI.kv("项目", "ykx-chess") +
       UI.kv("引擎模式", EC.mode === "worker" ? "Web Worker" : "主线程（兜底）") +
       '<p class="dim">素材授权见仓库 ATTRIBUTIONS.md；代码采用 MIT 许可证。</p>' +
-      '<p><a href="terms.html" target="_blank" rel="noopener">用户协议</a> · <a href="privacy.html" target="_blank" rel="noopener">隐私协议</a></p>' +
+      '<p><a href="terms.html" target="_blank" rel="noopener">用户协议</a> · <a href="privacy.html" target="_blank" rel="noopener">隐私协议</a> · <a href="license.html" target="_blank" rel="noopener">开源许可与致谢</a></p>' +
       "</div></div>";
     hydrate();
     var onlineToggle = el("setShowOnline");

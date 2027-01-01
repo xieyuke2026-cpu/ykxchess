@@ -1,7 +1,7 @@
 // cache-first for static assets (instant open), network for API
-const CACHE = "ykx-chess-v40";
-const V = "?v=1.36.5";
-const CORE = [".", "index.html", "terms.html", "privacy.html",
+const CACHE = "ykx-chess-v41";
+const V = "?v=1.36.6";
+const CORE = [".", "index.html", "terms.html", "privacy.html", "license.html",
   "assets/css/app.css" + V, "assets/css/legal.css" + V, "manifest.webmanifest",
   "assets/icons/icon-192.png", "assets/icons/icon-512.png",
   "assets/js/icons.js" + V, "assets/js/content.js" + V, "assets/js/engine.js" + V,
