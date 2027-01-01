@@ -1201,7 +1201,7 @@ html[data-theme="light"] .home-card { background: rgba(255,252,246,.9); }
   #settingsBody > .panel { margin: 0; padding: 18px 20px; }
 
   /* 谜题/残局：列数铺满 */
-  #puzzleList, #endgameList { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+  #endgameList { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 
   /* 联机大厅：面板 2 列，我的房间整行 */
   .online-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
@@ -1223,7 +1223,7 @@ html[data-theme="light"] .home-card { background: rgba(255,252,246,.9); }
   .act-banner-txt { max-width: 82%; }
 }
 
-.puzzle-library { display: grid; gap: 18px; }
+.puzzle-library { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .puzzle-overview {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 22px 24px; border: 1px solid var(--line);
