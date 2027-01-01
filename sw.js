@@ -1,12 +1,13 @@
 // cache-first for static assets (instant open), network for API
-const CACHE = "ykx-chess-v38";
+const CACHE = "ykx-chess-v39";
+const V = "?v=1.36.4";
 const CORE = [".", "index.html", "terms.html", "privacy.html",
-  "assets/css/app.css", "assets/css/legal.css", "manifest.webmanifest",
+  "assets/css/app.css" + V, "assets/css/legal.css" + V, "manifest.webmanifest",
   "assets/icons/icon-192.png", "assets/icons/icon-512.png",
-  "assets/js/icons.js", "assets/js/content.js", "assets/js/engine.js",
-  "assets/js/store.js", "assets/js/cloud.js", "assets/js/engine-client.js",
-  "assets/js/engine-worker.js", "assets/js/ui.js", "assets/js/app.js",
-  "assets/js/i18n.js", "assets/js/review.js",
+  "assets/js/icons.js" + V, "assets/js/content.js" + V, "assets/js/engine.js" + V,
+  "assets/js/store.js" + V, "assets/js/cloud.js" + V, "assets/js/engine-client.js" + V,
+  "assets/js/engine-worker.js" + V, "assets/js/ui.js" + V, "assets/js/app.js" + V,
+  "assets/js/i18n.js" + V, "assets/js/review.js" + V,
   ...["wK","wQ","wR","wB","wN","wP","bK","bQ","bR","bB","bN","bP"]
     .map((c) => "assets/pieces/chessnut/" + c + ".svg")];
 self.addEventListener("install", (e) => {
@@ -23,7 +24,7 @@ self.addEventListener("fetch", (e) => {
   const isPage = e.request.mode === "navigate" ||
     url.pathname.endsWith("/") || url.pathname.endsWith(".html");
   e.respondWith(
-    caches.match(e.request, { ignoreSearch: true }).then((cached) => {
+    caches.match(e.request).then((cached) => {
       const network = fetch(e.request).then((res) => {
         if (res.ok) {
           const copy = res.clone();

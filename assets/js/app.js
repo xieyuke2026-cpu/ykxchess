@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.36.3";
+  window.__APP_VERSION = "1.36.4";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -3725,15 +3725,21 @@
         if (newer && !updateNotified && !(state && state.maintenance)) {
           updateNotified = true;
           try {
-            if (sessionStorage.getItem("ykx-reloaded-for") === state.appVersion) { return; }
-            sessionStorage.setItem("ykx-reloaded-for", state.appVersion);
+            if (localStorage.getItem("ykx-reloaded-for") === state.appVersion) { return; }
+            localStorage.setItem("ykx-reloaded-for", state.appVersion);
           } catch (e) { /* ignore */ }
           var inGame = S.route === "game" && S.game && !S.game.result;
           if (inGame) {
             UI.toast("新版本 v" + state.appVersion + " 已发布，本局结束后刷新页面更新");
           } else {
             UI.toast("发现新版本 v" + state.appVersion + "，正在自动刷新…");
-            setTimeout(function () { location.reload(); }, 1200);
+            setTimeout(function () {
+              var done = function () { location.reload(); };
+              var jobs = [];
+              if (window.caches) { jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); })); }
+              if (navigator.serviceWorker) { jobs.push(navigator.serviceWorker.getRegistration().then(function (r) { return r && r.update(); })); }
+              Promise.all(jobs).then(done, done);
+            }, 1200);
           }
         }
         var banner = document.getElementById("maintenanceBanner");

@@ -16,7 +16,7 @@
     if (typeof Worker === "undefined") { return false; }
     if (window.location.protocol !== "file:") {
       try {
-        worker = new Worker("assets/js/engine-worker.js?v=1.36.3");
+        worker = new Worker("assets/js/engine-worker.js?v=1.36.4");
         worker.onmessage = onMessage;
         worker.onerror = onError;
         mode = "worker";
