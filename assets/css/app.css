@@ -1255,3 +1255,10 @@ html[data-theme="light"] .home-card { background: rgba(255,252,246,.9); }
 @media (max-width: 640px) {
   .puzzle-overview { align-items: flex-start; flex-direction: column; padding: 16px; }
 }
+
+/* v1.32.2 谜题页宽屏：主题分组双列 */
+@media (min-width: 900px) {
+  .puzzle-groups { grid-template-columns: 1fr 1fr; align-items: start; }
+  .puzzle-group { min-width: 0; }
+  .puzzle-overview h3, .puzzle-eyebrow, .puzzle-overview p { white-space: nowrap; }
+}
