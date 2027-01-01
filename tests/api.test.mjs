@@ -606,6 +606,54 @@ test("register, sync data, login on another device, logout", async () => {
   assert.equal(after.status, 401);
 });
 
+test("cloud snapshot whitelist strips unknown keys and clamps values", async () => {
+  const db = fakeDb();
+  const reg = await call(db, "POST", "/api/auth/register", { username: "snapuser", password: "secret123" });
+  const heat = {};
+  for (let i = 0; i < 900; i++) heat["fen" + i] = 5;
+  const put = await call(db, "PUT", "/api/data", {
+    data: {
+      settings: { theme: "wood", darkMode: true, difficulty: 99, evil: "<script>", panelOpacity: 5 },
+      profile: { nickname: "n".repeat(100), elo: 999999, avatarIndex: -3, stats: { games: -1, wins: 3 }, role: "developer", member: true },
+      gameLib: Array.from({ length: 100 }, (_, i) => ({ id: "g" + i, pgn: i === 0 ? "x".repeat(30000) : "1. e4 e5", moves: 5, hack: 1 })),
+      heat,
+      course: { completed: ["lesson-1", "lesson-99", "lesson-10", "admin"], solved: { "lesson-2": [0, 1, 99999], "lesson-99": [0] } },
+      credit: 0, banned: false, unknownTop: { a: 1 },
+    },
+    version: 0,
+  }, reg.body.token);
+  assert.equal(put.status, 200);
+  const me = await call(db, "GET", "/api/me", undefined, reg.body.token);
+  const d = me.body.data;
+  assert.equal(d.settings.theme, "wood");
+  assert.equal(d.settings.difficulty, 4);
+  assert.equal(d.settings.panelOpacity, 1);
+  assert.equal(d.settings.evil, undefined);
+  assert.equal(d.profile.elo, 4000);
+  assert.equal(d.profile.nickname.length, 32);
+  assert.equal(d.profile.role, undefined);
+  assert.equal(d.profile.member, undefined);
+  assert.equal(d.profile.stats.games, 0);
+  assert.equal(d.profile.stats.wins, 3);
+  assert.equal(d.gameLib.length, 60);
+  assert.equal(d.gameLib[0].pgn.length, 20000);
+  assert.equal(d.gameLib[0].hack, undefined);
+  assert.equal(Object.keys(d.heat).length, 800);
+  assert.deepEqual(d.course.completed, ["lesson-1", "lesson-10"]);
+  assert.deepEqual(d.course.solved, { "lesson-2": [0, 1] });
+  assert.equal(d.credit, undefined);
+  assert.equal(d.unknownTop, undefined);
+  // 正常快照原样通过（旧客户端兼容）
+  const ok = await call(db, "PUT", "/api/data", {
+    data: { settings: { theme: "classic", pieceSet: "fantasy", soundEnabled: true }, profile: null, gameLib: [], heat: {}, course: { completed: [], solved: {} } },
+    version: 1,
+  }, reg.body.token);
+  assert.equal(ok.status, 200);
+  const me2 = await call(db, "GET", "/api/me", undefined, reg.body.token);
+  assert.equal(me2.body.data.settings.pieceSet, "fantasy");
+  assert.equal(me2.body.data.profile, null);
+});
+
 test("validation and duplicate username", async () => {
   const db = fakeDb();
   const short = await call(db, "POST", "/api/auth/register", { username: "ab", password: "123" });

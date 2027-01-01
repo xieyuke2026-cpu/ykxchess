@@ -238,12 +238,12 @@
     if (!course || typeof course !== "object") { return out; }
     if (Array.isArray(course.completed)) {
       course.completed.forEach(function (id) {
-        if (typeof id === "string" && out.completed.indexOf(id) < 0) { out.completed.push(id); }
+        if (typeof id === "string" && /^lesson-([1-9]|10)$/.test(id) && out.completed.indexOf(id) < 0) { out.completed.push(id); }
       });
     }
     if (course.solved && typeof course.solved === "object") {
       Object.keys(course.solved).forEach(function (id) {
-        if (!Array.isArray(course.solved[id])) { return; }
+        if (!/^lesson-([1-9]|10)$/.test(id) || !Array.isArray(course.solved[id])) { return; }
         out.solved[id] = [];
         course.solved[id].forEach(function (idx) {
           var n = Math.floor(Number(idx));
@@ -431,12 +431,21 @@
   }
 
   function importSettings(text) {
+    if (typeof text !== "string" || text.length > 1024 * 1024) {
+      return { ok: false, error: "导入文件太大了（上限 1MB）" };
+    }
     var data;
     try { data = JSON.parse(text); } catch (e) { return { ok: false, error: "JSON 解析失败" }; }
     if (!data || typeof data !== "object") { return { ok: false, error: "内容格式不正确" }; }
     if (data.settings) { state.settings = sanitizeSettings(Object.assign({}, DEFAULT_SETTINGS, data.settings)); }
-    if (Array.isArray(data.gameLib)) { state.gameLib = sanitizeGameLib(data.gameLib); }
-    if (data.heat && typeof data.heat === "object") { state.heat = data.heat; }
+    if (Array.isArray(data.gameLib)) { state.gameLib = sanitizeGameLib(data.gameLib).slice(0, 60); }
+    if (data.heat && typeof data.heat === "object") {
+      state.heat = {};
+      Object.keys(data.heat).slice(0, 800).forEach(function (k) {
+        var n = Math.floor(Number(data.heat[k]));
+        if (k.length <= 128 && isFinite(n) && n > 0) { state.heat[k] = Math.min(n, 100000); }
+      });
+    }
     if (data.course) { state.course = sanitizeCourse(data.course); }
     persist();
     applyTheme();

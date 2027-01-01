@@ -199,6 +199,106 @@ function publicUser(row) {
   return { id: row.id, uid: row.uid || "", username: row.username, nickname: row.nickname, role: row.role || "user", member: Boolean(row.member), memberUntil: row.member_until || null, elo: row.role === "developer" ? DEV_ELO : (row.elo || 1200), createdAt: row.created_at, title: displayTitle(row) };
 }
 
+/* 云同步快照白名单清洗：只保留已知字段，未知键剥离、数值 clamp，
+   不报错以兼容旧客户端。服务端权威数据（联机 ELO/会员/信誉等）不在快照内。 */
+const SNAPSHOT_THEMES = ["wood", "marble", "leather", "midnight", "classic"];
+const SNAPSHOT_PIECE_SETS = ["chessnut", "rhosgfx", "fantasy", "kiwensuwi", "celtic", "spatial", "firi"];
+const SNAPSHOT_BOOL_SETTINGS = ["darkMode", "animationsEnabled", "soundEnabled", "showLegalMoves", "showCoords", "showThinkingBar", "boardFlip", "openingHeatEnabled"];
+const SNAPSHOT_NUM_SETTINGS = { panelOpacity: [0.3, 1], fontScale: [0.7, 1.6], difficulty: [0, 4], timeMinutes: [0, 180], analysisDepth: [1, 30], analysisTimeMs: [100, 60000], avatarIndex: [0, 99] };
+const LESSON_ID_RE = /^lesson-([1-9]|10)$/;
+
+function snapNum(v, lo, hi) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : null;
+}
+function snapStr(v, max) {
+  return typeof v === "string" ? v.slice(0, max) : null;
+}
+function isPlainObj(v) { return v && typeof v === "object" && !Array.isArray(v); }
+
+function sanitizeSnapshot(data) {
+  const out = {};
+  if (!isPlainObj(data)) return out;
+  if (isPlainObj(data.settings)) {
+    const s = {};
+    for (const k of SNAPSHOT_BOOL_SETTINGS) if (typeof data.settings[k] === "boolean") s[k] = data.settings[k];
+    if (SNAPSHOT_THEMES.includes(data.settings.theme)) s.theme = data.settings.theme;
+    if (SNAPSHOT_PIECE_SETS.includes(data.settings.pieceSet)) s.pieceSet = data.settings.pieceSet;
+    for (const [k, [lo, hi]] of Object.entries(SNAPSHOT_NUM_SETTINGS)) {
+      const n = snapNum(data.settings[k], lo, hi);
+      if (n !== null) s[k] = ["panelOpacity", "fontScale"].includes(k) ? n : Math.round(n);
+    }
+    out.settings = s;
+  }
+  if (data.profile === null) {
+    out.profile = null;
+  } else if (isPlainObj(data.profile)) {
+    const p = {};
+    const nick = snapStr(data.profile.nickname, 32);
+    if (nick !== null) p.nickname = nick;
+    const elo = snapNum(data.profile.elo, 0, 4000);
+    if (elo !== null) p.elo = Math.round(elo);
+    const av = snapNum(data.profile.avatarIndex, 0, 99);
+    if (av !== null) p.avatarIndex = Math.round(av);
+    if (isPlainObj(data.profile.stats)) {
+      p.stats = {};
+      for (const k of ["games", "wins", "losses", "draws"]) {
+        const n = snapNum(data.profile.stats[k], 0, 1000000);
+        p.stats[k] = n === null ? 0 : Math.floor(n);
+      }
+    }
+    out.profile = p;
+  }
+  if (Array.isArray(data.gameLib)) {
+    out.gameLib = data.gameLib.filter(isPlainObj).slice(0, 60).map((g) => {
+      const r = {};
+      const id = snapStr(g.id, 64); if (id !== null) r.id = id;
+      const mode = snapStr(g.mode, 16); if (mode !== null) r.mode = mode;
+      const diff = snapNum(g.difficulty, 0, 4); if (diff !== null) r.difficulty = Math.round(diff);
+      if (g.playerSide === "white" || g.playerSide === "black") r.playerSide = g.playerSide;
+      const result = snapStr(g.result, 16); if (result !== null) r.result = result;
+      const reason = snapStr(g.reason, 64); if (reason !== null) r.reason = reason;
+      const moves = snapNum(g.moves, 0, 10000); if (moves !== null) r.moves = Math.floor(moves);
+      const opening = snapStr(g.opening, 64); if (opening !== null) r.opening = opening;
+      const pgn = snapStr(g.pgn, 20000); if (pgn !== null) r.pgn = pgn;
+      const fen = snapStr(g.fen, 128); if (fen !== null) r.fen = fen;
+      const at = snapNum(g.at, 0, 4102444800000); if (at !== null) r.at = Math.floor(at);
+      return r;
+    });
+  }
+  if (isPlainObj(data.heat)) {
+    const h = {};
+    for (const k of Object.keys(data.heat).slice(0, 800)) {
+      if (k.length > 128) continue;
+      const n = snapNum(data.heat[k], 0, 100000);
+      if (n !== null && n > 0) h[k] = Math.floor(n);
+    }
+    out.heat = h;
+  }
+  if (isPlainObj(data.course)) {
+    const c = { completed: [], solved: {} };
+    if (Array.isArray(data.course.completed)) {
+      for (const id of data.course.completed) {
+        if (typeof id === "string" && LESSON_ID_RE.test(id) && !c.completed.includes(id)) c.completed.push(id);
+      }
+    }
+    if (isPlainObj(data.course.solved)) {
+      for (const id of Object.keys(data.course.solved)) {
+        if (!LESSON_ID_RE.test(id) || !Array.isArray(data.course.solved[id])) continue;
+        const idxs = [];
+        for (const idx of data.course.solved[id]) {
+          const n = Math.floor(Number(idx));
+          if (Number.isFinite(n) && n >= 0 && n <= 1000 && !idxs.includes(n)) idxs.push(n);
+          if (idxs.length >= 50) break;
+        }
+        c.solved[id] = idxs;
+      }
+    }
+    out.course = c;
+  }
+  return out;
+}
+
 async function loadData(db, userId) {
   const row = await db
     .prepare("SELECT data, version, updated_at FROM user_data WHERE user_id = ?")
@@ -413,7 +513,7 @@ async function handlePutData(db, request) {
     "WHERE ? = 0 OR EXISTS (SELECT 1 FROM user_data WHERE user_id = ? AND version = ?) " +
     "ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, version = excluded.version, updated_at = excluded.updated_at " +
     "WHERE user_data.version = ?"
-  ).bind(user.id, JSON.stringify(body.data), nextVersion, now, clientVersion, user.id, clientVersion, clientVersion).run();
+  ).bind(user.id, JSON.stringify(sanitizeSnapshot(body.data)), nextVersion, now, clientVersion, user.id, clientVersion, clientVersion).run();
   if (!result.meta?.changes) {
     return json({ ok: false, error: "云端数据已被其他设备更新", conflict: true, ...await loadData(db, user.id) }, 409);
   }
@@ -3197,7 +3297,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.34.0", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
+    return json({ ok: true, service: "ykx-chess", version: "1.34.1", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule });
   }
   if (!env.DB) {
     return fail(503, "后端数据库未绑定（见 DEPLOY.md）");

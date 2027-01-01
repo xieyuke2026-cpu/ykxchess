@@ -10,6 +10,7 @@
   var ONBOARDED_KEY = "ykx-chess.onboarded";
 
   var DICT = {
+    "导入文件太大了（上限 1MB）": "Import file is too large (1MB limit)",
     "允许缩放": "Allow zoom",
     "开启后可使用浏览器缩放。": "Enable browser zoom for accessibility.",
     "用户协议": "Terms of Service", "隐私协议": "Privacy Policy",

@@ -1,6 +1,6 @@
 {
   "name": "ykx-chess",
-  "version": "1.34.0",
+  "version": "1.34.1",
   "description": "Browser chess app, vibe-coded by a middle schooler: play vs AI with a self-trained NNUE evaluation, beginner course, puzzles, online games and cloud accounts.",
   "license": "MIT",
   "author": "y=kx",
