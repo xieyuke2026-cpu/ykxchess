@@ -185,3 +185,5 @@ CREATE INDEX IF NOT EXISTS idx_dms_pair_time ON dms(from_id, to_id, created_at);
 
 -- users.recovery_hash TEXT (SHA-256 of one-time recovery code; backend lazy-adds)
 ALTER TABLE users ADD COLUMN recovery_hash TEXT;
+
+-- user_puzzle_done(user_id, puzzle_idx, created_at): puzzle completion time (backend lazy-adds created_at)
