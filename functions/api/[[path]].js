@@ -1060,6 +1060,7 @@ async function adminLog(db, actor, action, target, detail) {
   try {
     await db.prepare("INSERT INTO admin_logs (actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?)")
       .bind(actor || "", action, target || "", String(detail || "").slice(0, 300), Date.now()).run();
+    await db.prepare("DELETE FROM admin_logs WHERE created_at < ?").bind(Date.now() - 90 * 86400000).run();
   } catch (e) { /* 日志失败不影响操作 */ }
 }
 
@@ -4778,7 +4779,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.38.3", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
+    return json({ ok: true, service: "ykx-chess", version: "1.38.4", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
   }
   if (path === "/api/config" && request.method === "GET") {
     return json({ ok: true, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
