@@ -1088,8 +1088,10 @@ html[data-theme="light"] .home-card { background: rgba(255,252,246,.9); }
   background: linear-gradient(180deg, #8fce57, #6da83e); box-shadow: 0 4px 0 #4e7d2a, 0 8px 18px rgba(0,0,0,.35); border: 0; }
 .btn.play-big:hover { filter: brightness(1.06); }
 .home-wide-btn { width: 100%; justify-content: center; padding: 12px; background: rgba(255,235,210,.08); }
-.quick-diffs { display: flex; gap: 8px; flex: 1; }
-.btn.quick-diff { flex: 1; justify-content: center; padding: 12px 4px; font-weight: 700;
+.quick-art { flex: 1; min-height: 72px; border-radius: 11px; overflow: hidden; position: relative; }
+.quick-art .mini-board { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); }
+.quick-diffs { display: flex; gap: 8px; }
+.btn.quick-diff { flex: 1; justify-content: center; padding: 11px 4px; font-weight: 700;
   background: rgba(255,235,210,.08); border: 1px solid var(--line); border-radius: 11px; }
 .btn.quick-diff:hover { border-color: var(--green); }
 .board-card { display: flex; flex-direction: column; padding: 0; cursor: pointer; text-align: left; transition: transform .14s ease, box-shadow .18s ease; }

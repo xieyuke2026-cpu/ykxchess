@@ -36,7 +36,7 @@
     "导入文件太大了（上限 1MB）": "Import file is too large (1MB limit)",
     "允许缩放": "Allow zoom",
     "开启后可使用浏览器缩放。": "Enable browser zoom for accessibility.",
-    "用户协议": "Terms of Service", "隐私协议": "Privacy Policy", "开源许可与致谢": "License & Credits",
+    "协议中心": "Legal Center", "用户协议": "Terms of Service", "隐私协议": "Privacy Policy", "开源许可与致谢": "License & Credits",
     "同意": "I agree to", "与": "and",
     "请先同意用户协议与隐私协议": "Please accept the Terms of Service and Privacy Policy first.",
     "云端账号：登录后设置、战绩与对局库同步到云端，换设备登录即可恢复。": "Cloud account: settings, stats and your game library sync to the cloud and restore when you sign in on another device.",

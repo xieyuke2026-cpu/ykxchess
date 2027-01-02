@@ -7,19 +7,7 @@
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://ykxchess.com/terms.html</loc>
-    <lastmod>2027-01-01</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.3</priority>
-  </url>
-  <url>
-    <loc>https://ykxchess.com/privacy.html</loc>
-    <lastmod>2027-01-01</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.3</priority>
-  </url>
-  <url>
-    <loc>https://ykxchess.com/license.html</loc>
+    <loc>https://ykxchess.com/legal.html</loc>
     <lastmod>2027-01-01</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.3</priority>

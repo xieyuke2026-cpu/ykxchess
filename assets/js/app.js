@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.38.2";
+  window.__APP_VERSION = "1.38.3";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -708,6 +708,7 @@
       '<span class="home-card-sub">20 节 · 两章' + (courseDone > 0 ? " · 已完成 " + courseDone + " 节" : " · 从棋子走法开始") + "</span>" +
       '<span class="btn home-card-btn">' + (courseDone > 0 ? "继续学习" : "开始学习") + "</span></span></button>" +
       '<div class="home-card quick-card"><div class="home-card-title">打 AI 练习</div>' +
+      '<div class="quick-art">' + miniBoard(INITIAL_FEN) + "</div>" +
       '<button class="btn play-big" id="quickPlayBtn">一键开局 · 简单 AI</button>' +
       '<div class="quick-diffs">' +
       '<button class="btn quick-diff" data-quick-diff="1">简单</button>' +
@@ -3119,7 +3120,7 @@
       UI.kv("项目", "ykx-chess") +
       UI.kv("引擎模式", EC.mode === "worker" ? "Web Worker" : "主线程（兜底）") +
       '<p class="dim">素材授权见仓库 ATTRIBUTIONS.md；代码采用 MIT 许可证。</p>' +
-      '<p><a href="terms.html" target="_blank" rel="noopener">用户协议</a> · <a href="privacy.html" target="_blank" rel="noopener">隐私协议</a> · <a href="license.html" target="_blank" rel="noopener">开源许可与致谢</a></p>' +
+      '<p><a href="legal.html" target="_blank" rel="noopener">协议中心</a></p>' +
       "</div></div>";
     hydrate();
     var onlineToggle = el("setShowOnline");
@@ -3460,8 +3461,8 @@
       '<div id="authTurnstileField" hidden><div id="authTurnstile"></div></div>' +
       '<div id="authConsentField" hidden>' +
       '<label style="display:block;padding:4px 0"><input type="checkbox" id="authConsent" /> 同意' +
-      ' <a href="terms.html" target="_blank" rel="noopener">用户协议</a> 与' +
-      ' <a href="privacy.html" target="_blank" rel="noopener">隐私协议</a></label>' +
+      ' <a href="legal.html#terms" target="_blank" rel="noopener">用户协议</a> 与' +
+      ' <a href="legal.html#privacy" target="_blank" rel="noopener">隐私协议</a></label>' +
       '<label style="display:block;padding:4px 0"><input type="checkbox" id="authAge" /> 我已年满 14 周岁（未达所在地独立同意年龄的，已取得监护人同意）</label>' +
       '<label style="display:block;padding:4px 0"><input type="checkbox" id="authCrossBorder" /> 我单独同意：账号与对局等数据存储于中国大陆境外的 Cloudflare 服务器并经其全球网络处理</label></div>' +
       '<div class="field" id="authRecoveryField" hidden><div class="field-label">恢复码</div>' +

@@ -28,3 +28,15 @@ test("home AI card has difficulty shortcuts", () => {
   assert.ok(app.includes("difficulty: difficulty, timeMinutes: 0"));
   for (const label of ["简单", "普通", "困难"]) assert.ok(i18n.includes('"' + label + '"'));
 });
+
+test("legal center merges terms privacy license with tabs and redirects", () => {
+  const legal = readFileSync(new URL("../legal.html", import.meta.url), "utf8");
+  for (const tab of ["terms", "privacy", "license"]) {
+    assert.ok(legal.includes('data-tab="' + tab + '"'));
+    assert.ok(legal.includes('data-panel="' + tab + '"'));
+    const stub = readFileSync(new URL("../" + tab + ".html", import.meta.url), "utf8");
+    assert.ok(stub.includes("legal.html#" + tab));
+  }
+  assert.ok(index.includes('href="legal.html"'));
+  assert.ok(i18n.includes('"协议中心": "Legal Center"'));
+});

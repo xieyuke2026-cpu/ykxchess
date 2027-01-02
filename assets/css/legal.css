@@ -19,3 +19,11 @@ h2, h3 { scroll-margin-top: 24px; }
 @media (max-width: 1099px) {
   .toc { position: sticky; top: 0; width: auto; max-height: none; margin: 0 auto; max-width: 760px; padding: 10px 24px; background: light-dark(#f6f8fa, #0d1117); z-index: 10; }
 }
+.legal-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; position: sticky; top: 0; padding: 10px 0;
+  background: light-dark(#f6f8fa, #0d1117); z-index: 9; }
+.legal-tab { font: inherit; font-weight: 600; padding: 9px 16px; border-radius: 999px; cursor: pointer;
+  border: 1px solid light-dark(#d0d7de, #30363d); background: transparent; color: inherit; opacity: .75; }
+.legal-tab:hover { opacity: 1; }
+.legal-tab.active { opacity: 1; background: light-dark(#dafbe1, #12261a); color: light-dark(#1a7f37, #3fb950);
+  border-color: light-dark(#1a7f37, #3fb950); }
+.legal-panel[hidden] { display: none; }
