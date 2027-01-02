@@ -449,8 +449,22 @@
     });
   }
 
+  function isEmbedHost() {
+    var host = location.hostname || "";
+    return /(^|\.)itch\.(io|zone)$/.test(host) || /(^|\.)crazygames\.com$/.test(host);
+  }
+
   function init() {
     var current = lang();
+    if (!current && isEmbedHost()) {
+      // Game-portal embeds (itch.io / CrazyGames) start in English with no
+      // language picker; players can switch to 中文 anytime in Settings.
+      try {
+        localStorage.setItem(LANG_KEY, "en");
+        localStorage.setItem(ONBOARDED_KEY, "1");
+      } catch (e) { /* ignore */ }
+      current = "en";
+    }
     if (!current) {
       showLanguagePicker();
       return;
@@ -470,6 +484,7 @@
   window.I18n = {
     get lang() { return lang() || "zh"; },
     setLang: setLang,
+    isEmbedHost: isEmbedHost,
     translateText: translateText
   };
 

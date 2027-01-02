@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.37.3";
+  window.__APP_VERSION = "1.37.4";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -3775,7 +3775,7 @@
 
   function maybeShowItchPromo() {
     var host = location.hostname || "";
-    if (/(^|\.)itch\.(io|zone)$/.test(host)) { return; }
+    if (/(^|\.)itch\.(io|zone)$/.test(host) || /(^|\.)crazygames\.com$/.test(host)) { return; }
     if (document.referrer && /itch\.(io|zone)/.test(document.referrer)) { return; }
     var now = Date.now();
     try {
