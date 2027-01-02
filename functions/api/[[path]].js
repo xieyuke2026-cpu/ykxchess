@@ -3656,7 +3656,7 @@ async function handleAdminSuggestions(db, request) {
 
 /* ---------------- 信誉度 / 异常检测 ----------------
    信誉分 0-100，默认 100。扣分跨档自动处罚（开发者豁免）：
-   <80 警告 / <60 封 1 天 / <40 封 7 天 / <20 封 30 天 / <=0 永久封禁。
+   <90 警告 / <80 再次警告 / <60 封 1 天 / <40 封 7 天 / <20 封 30 天 / <=0 永久封禁。
    异常对局与异常账号由检测标记进待审列表，admin 确认后才扣分。 */
 
 const APPEAL_TEXT =
@@ -3759,13 +3759,17 @@ async function applyCredit(db, userId, delta, reason, opts) {
       await db.prepare("INSERT INTO credit_log (user_id, delta, reason, created_at) VALUES (?, ?, ?, ?)")
         .bind(row.id, realDelta, String(reason || "信誉调整").slice(0, 200), Date.now()).run();
     }
-    if (realDelta < 0 && newLevel > oldLevel) {
-      if (newLevel === 1) {
+    const crossedWarn = realDelta < 0 && ((before >= 90 && after < 90) || (before >= 80 && after < 80));
+    if (realDelta < 0 && (crossedWarn || newLevel > oldLevel)) {
+      if (newLevel <= 1) {
         if (!opts.skipNotify) {
           await notify(db, row.id, "credit", "信誉警告",
-            "你的信誉分已降至 " + after + "，请遵守社区规则，继续违规将导致封禁。" + APPEAL_TEXT);
+            "你的信誉分已降至 " + after + (after < 80
+              ? "，已低于 80，请遵守社区规则，继续违规降至 60 以下将封禁 1 天。"
+              : "，已低于 90 进入警告档，请遵守社区规则，继续违规将再次警告直至封禁。") +
+            " Credit score " + after + ": please follow the community rules; further violations may lead to a ban." + APPEAL_TEXT);
         }
-      } else {
+      } else if (newLevel > oldLevel) {
         const days = CREDIT_BAN_DAYS[newLevel];
         const until = newLevel >= 5 ? null : Date.now() + days * 86400000;
         await db.prepare("UPDATE users SET banned = 1, ban_reason = ?, ban_until = ? WHERE id = ?")
@@ -4779,7 +4783,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.38.5", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
+    return json({ ok: true, service: "ykx-chess", version: "1.38.6", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
   }
   if (path === "/api/config" && request.method === "GET") {
     return json({ ok: true, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });

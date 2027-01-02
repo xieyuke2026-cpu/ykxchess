@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.38.5";
+  window.__APP_VERSION = "1.38.6";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -3391,10 +3391,17 @@
               (l.delta > 0 ? "+" : "") + l.delta + " · " + esc(l.reason) + " · " +
               esc(new Date(l.createdAt).toLocaleDateString()) + "</p>";
           }).join("");
+          var warnHtml = data.credit < 90
+            ? '<p style="margin:6px 0;padding:8px 10px;border-radius:8px;background:rgba(224,179,74,.16);color:var(--text)">' +
+              (data.credit < 80
+                ? '信誉警告：你的信誉分已低于 80，请遵守社区规则；低于 60 将封禁 1 天。无违规每天恢复 1 分。'
+                : '信誉警告：你的信誉分已低于 90，请遵守社区规则；低于 80 将再次警告，低于 60 将封禁 1 天。无违规每天恢复 1 分。') +
+              '</p>'
+            : '';
           box.innerHTML = '<div class="field-label">信誉分</div>' +
-            '<p><strong style="font-size:22px">' + data.credit + '</strong> <span class="dim">/ 100</span></p>' +
+            '<p><strong style="font-size:22px">' + data.credit + '</strong> <span class="dim">/ 100</span></p>' + warnHtml +
             '<p class="dim">违规留言、被举报属实、异常对局或异常账号会扣信誉分；' +
-            '低于 80 警告，低于 60 / 40 / 20 分别封禁 1 / 7 / 30 天，清零永久封禁，重大违规直接永久封禁。' +
+            '低于 90 警告，低于 80 再次警告，低于 60 / 40 / 20 分别封禁 1 / 7 / 30 天，清零永久封禁，重大违规直接永久封禁。' +
             '无违规每天恢复 1 分。</p>' + logHtml +
             '<p class="dim" style="margin-top:6px">申诉联系：' +
             '<a href="https://www.reddit.com/user/MotionLab-Physics" target="_blank" rel="noopener">Reddit u/MotionLab-Physics</a> · ' +

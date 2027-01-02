@@ -1005,8 +1005,14 @@ test("credit: violation deduct with daily cap, ladder ban, appeal text", async (
   assert.equal(mine.body.credit, 100);
   assert.equal(mine.body.appeal.email, "ykxstudio@muse.ai");
 
-  // 管理员扣 25 -> 75 跨警告档，不封禁
-  let r = await call(db, "POST", `/api/admin/users/${uid}/credit`, { delta: -25, reason: "测试" }, admin.body.token);
+  // 管理员扣 11 -> 89 跨 90 警告档，站内通知，不封禁
+  let r = await call(db, "POST", `/api/admin/users/${uid}/credit`, { delta: -11, reason: "测试" }, admin.body.token);
+  assert.equal(r.body.credit, 89);
+  assert.equal(db._users[1].banned, 0);
+  let notifs = await call(db, "GET", "/api/notifications", undefined, user.body.token);
+  assert.ok(notifs.body.notifications.some((n) => n.title === "信誉警告" && n.body.includes("低于 90")));
+  // 再扣 14 -> 75 跨 80 再次警告，不封禁
+  r = await call(db, "POST", `/api/admin/users/${uid}/credit`, { delta: -14, reason: "测试" }, admin.body.token);
   assert.equal(r.body.credit, 75);
   assert.equal(db._users[1].banned, 0);
   // 再扣 20 -> 55 跨 60 档，封 1 天
