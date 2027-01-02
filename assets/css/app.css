@@ -1387,3 +1387,22 @@ html[data-a11y-contrast="on"] input, html[data-a11y-contrast="on"] select, html[
 }
 html[data-a11y-contrast="on"] .home-position { background: #000; border: 2px solid #ffff00; color: #ffff00; }
 html[data-a11y-contrast="on"] .home-position-sub, html[data-a11y-contrast="on"] .home-position-kicker { color: #ffff00; }
+
+/* v1.38.1 首页活动入口放大 */
+.home-activity { display: flex; align-items: center; gap: 16px; width: 100%; margin-top: 16px;
+  padding: 20px 22px; border-radius: 16px; cursor: pointer; text-align: left; color: #fff;
+  border: 1px solid rgba(126,231,135,.45); box-shadow: var(--shadow-2);
+  background: linear-gradient(120deg, #14532d, #1a7f37 70%, #2ea043); }
+.home-activity:hover { filter: brightness(1.08); }
+.home-activity-ico { display: grid; place-items: center; width: 54px; height: 54px; flex: none;
+  border-radius: 14px; background: rgba(255,255,255,.16); }
+.home-activity-ico svg { width: 30px; height: 30px; }
+.home-activity-txt { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.home-activity-txt strong { font-size: 21px; font-weight: 800; }
+.home-activity-txt span { font-size: 14px; color: rgba(255,255,255,.88); }
+.home-activity-go { flex: none; padding: 10px 18px; border-radius: 10px; font-weight: 700;
+  background: #fff; color: #14532d; }
+@media (max-width: 640px) { .home-activity { padding: 16px; } .home-activity-go { display: none; } }
+html[data-a11y-contrast="on"] .home-activity { background: #000; border: 2px solid #ffff00; color: #ffff00; }
+html[data-a11y-contrast="on"] .home-activity-txt span { color: #ffff00; }
+html[data-a11y-contrast="on"] .home-activity-go { background: #ffff00; color: #000; }

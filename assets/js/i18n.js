@@ -23,7 +23,7 @@
     "默认简单档、不限时，点一下直接开局；想调难度和时限再进自定义。": "Easy level, no clock — one tap to start. Open custom setup to change difficulty or time.",
     "自定义对局 · 当前 ": "Custom game · now ",
 "登录后和真人对弈、加好友、打排行榜。": "Sign in to play real people, add friends and climb the leaderboard.",
-"会员天数": "Member days",
+"会员天数": "Member days", "会员天数 · 专属头衔": "Member days · Exclusive titles", "去参加 →": "Join now →", "自研神经网络评估": "Self-trained neural-network evaluation",
     "无障碍": "Accessibility", "无障碍服务": "Accessibility options",
     "键盘操作": "Keyboard control", "方向键移动焦点，回车选子落子，Esc 取消": "Arrow keys move focus, Enter selects and moves, Esc cancels",
     "读屏播报": "Screen reader announcements", "棋盘格子标签与走法、将军、结果播报": "Square labels plus move, check and result announcements",

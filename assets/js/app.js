@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.38.0";
+  window.__APP_VERSION = "1.38.1";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -675,9 +675,7 @@
       '<div class="home-position">' +
       '<span class="home-banner-knight" aria-hidden="true">♞</span>' +
       '<div class="home-position-txt">' +
-      '<div class="home-position-kicker">免费 · 开源 · 免注册直接玩</div>' +
       '<h1 class="home-position-title">免费开源的初学者国际象棋平台</h1>' +
-      '<p class="home-position-sub">20 节课程一步步学，117 道谜题练手感，简单 AI 陪你下第一盘。代码 MIT 开源，浏览器打开就能玩。</p>' +
       '<div class="home-position-ctas">' +
       '<button class="btn play-big home-cta-main" id="heroCourseBtn">' + (courseDone > 0 ? "继续课程" : "开始课程") + "</button>" +
       '<button class="btn home-cta" id="heroPuzzleBtn">每日谜题</button>' +
@@ -689,14 +687,13 @@
           '<span class="home-user-meta"><strong>' + esc(user.nickname) + '</strong>' +
           '<span>ELO ' + user.elo + "</span></span>"
         : '<span class="home-user-meta"><strong>第一次下国际象棋？</strong>' +
-          '<span>不用注册：先上第一节课，或直接和简单 AI 下一盘</span></span>' +
+          '</span></span>' +
           '<button class="btn primary" data-route="account">登录 / 注册</button>') +
       '<span class="spacer"></span>' +
       '<span class="streak-pill">🔥 谜题连胜 ' + (streak.streak || 0) + " 天</span></div>";
     renderInstallHint();
     var cards = [
       { route: "online", ico: "zap", title: "联机对战", tag: "ELO", desc: "登录后和真人对弈、加好友、打排行榜。" },
-      { route: "activities", ico: "trophy", title: "限时活动", tag: "会员天数", desc: "早鸟 · 邀请好友 · 每日打卡，领会员天数和专属头衔。" },
       { route: "game", mode: "pvp", ico: "users", title: "双人对战", tag: "同屏", desc: "两个人轮流在同一块棋盘上走子。" },
       { route: "endgame", ico: "target", title: "残局训练", tag: "KQK / KRK / KBBK", desc: "经典基础残局，引擎最优应招。" },
       { route: "aitest", ico: "flask-conical", title: "AI 测试台", tag: "perft / FEN", desc: "装载局面、跑搜索、做引擎自测。" },
@@ -711,7 +708,6 @@
       '<span class="home-card-sub">20 节 · 两章' + (courseDone > 0 ? " · 已完成 " + courseDone + " 节" : " · 从棋子走法开始") + "</span>" +
       '<span class="btn home-card-btn">' + (courseDone > 0 ? "继续学习" : "开始学习") + "</span></span></button>" +
       '<div class="home-card quick-card"><div class="home-card-title">打 AI 练习</div>' +
-      '<p class="dim home-quick-note">默认简单档、不限时，点一下直接开局；想调难度和时限再进自定义。</p>' +
       '<button class="btn play-big" id="quickPlayBtn">一键开局 · 简单 AI</button>' +
       '<button class="btn home-wide-btn" id="quickAiBtn">' + icon("cpu") + " 自定义对局 · 当前 " + esc(difficultyLabel(settings().difficulty)) + "</button>" +
       '</div>' +
@@ -721,16 +717,20 @@
       '<span class="btn home-card-btn">解决谜题</span></span></button>' +
       '<button class="home-card board-card" id="nnueCard">' + miniBoard(INITIAL_FEN) +
       '<span class="home-card-foot"><span class="home-card-name">NNUE 挑战</span>' +
-      '<span class="home-card-sub">自研神经网络评估，浏览器本地运行</span>' +
+      '<span class="home-card-sub">自研神经网络评估</span>' +
       '<span class="btn home-card-btn">挑战 NNUE</span></span></button>' +
       "</div>" +
+      '<button class="home-activity" data-route="activities">' +
+      '<span class="home-activity-ico">' + icon("trophy") + "</span>" +
+      '<span class="home-activity-txt"><strong>限时活动</strong>' +
+      '<span>会员天数 · 专属头衔</span></span>' +
+      '<span class="home-activity-go">去参加 →</span></button>' +
       '<div class="section-label">更多玩法</div>' +
       '<div class="card-grid">' + cards.map(function (c, i) {
         return '<button class="entry-card" data-home-card="' + i + '">' +
           '<span class="entry-top"><span class="entry-ico">' + icon(c.ico) + '</span>' +
           '<span class="entry-tag">' + esc(c.tag) + "</span></span>" +
-          '<span class="entry-title">' + esc(c.title) + "</span>" +
-          '<span class="entry-desc">' + esc(c.desc) + "</span></button>";
+          '<span class="entry-title">' + esc(c.title) + "</span></button>";
       }).join("") + "</div>";
     var startEasyAi = function () {
       S.setup.mode = "pve"; S.setup.side = "white"; S.setup.difficulty = 1;
