@@ -10,7 +10,7 @@
    ========================================================================== */
 (function () {
   "use strict";
-  window.__APP_VERSION = "1.38.1";
+  window.__APP_VERSION = "1.38.2";
   var vf=document.getElementById("versionFoot"); if(vf) vf.textContent="ykx-chess v"+window.__APP_VERSION;
 
   var E = window.ChessEngine;
@@ -709,6 +709,11 @@
       '<span class="btn home-card-btn">' + (courseDone > 0 ? "继续学习" : "开始学习") + "</span></span></button>" +
       '<div class="home-card quick-card"><div class="home-card-title">打 AI 练习</div>' +
       '<button class="btn play-big" id="quickPlayBtn">一键开局 · 简单 AI</button>' +
+      '<div class="quick-diffs">' +
+      '<button class="btn quick-diff" data-quick-diff="1">简单</button>' +
+      '<button class="btn quick-diff" data-quick-diff="2">普通</button>' +
+      '<button class="btn quick-diff" data-quick-diff="3">困难</button>' +
+      "</div>" +
       '<button class="btn home-wide-btn" id="quickAiBtn">' + icon("cpu") + " 自定义对局 · 当前 " + esc(difficultyLabel(settings().difficulty)) + "</button>" +
       '</div>' +
       '<button class="home-card board-card" data-route="puzzle">' + miniBoard(daily ? daily.fen : INITIAL_FEN) +
@@ -739,6 +744,15 @@
       go("game");
     };
     el("quickPlayBtn").addEventListener("click", startEasyAi);
+    UI.qsa("[data-quick-diff]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var difficulty = Number(btn.getAttribute("data-quick-diff"));
+        S.setup.mode = "pve"; S.setup.side = "white"; S.setup.difficulty = difficulty;
+        S.setup.timeMinutes = 0; S.setup.evalEngine = "pesto";
+        newGame({ mode: "pve", side: "white", difficulty: difficulty, timeMinutes: 0, evalEngine: "pesto" });
+        go("game");
+      });
+    });
     el("heroAiBtn").addEventListener("click", startEasyAi);
     el("heroCourseBtn").addEventListener("click", function () { go("course"); });
     el("heroPuzzleBtn").addEventListener("click", function () { go("puzzle"); });

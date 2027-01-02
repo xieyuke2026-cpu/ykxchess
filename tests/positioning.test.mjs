@@ -22,3 +22,9 @@ test("SEO meta carries beginner open-source positioning", () => {
   assert.ok(index.includes("chess for beginners"));
   assert.ok(index.includes("免费开源的初学者国际象棋平台"));
 });
+
+test("home AI card has difficulty shortcuts", () => {
+  for (const d of [1, 2, 3]) assert.ok(app.includes('data-quick-diff="' + d + '"'));
+  assert.ok(app.includes("difficulty: difficulty, timeMinutes: 0"));
+  for (const label of ["简单", "普通", "困难"]) assert.ok(i18n.includes('"' + label + '"'));
+});
