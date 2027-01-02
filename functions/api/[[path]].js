@@ -447,6 +447,7 @@ async function handleRegister(db, request, env) {
   const inviteUntil = await grantInviteeReward(db, userId);
   let recoveryCode = null;
   try { recoveryCode = await issueRecoveryCode(db, userId); } catch (e) { /* 列未建时不阻塞注册 */ }
+  await sentinelAlert(db, "register", "哨兵告警：新用户注册", "@" + username + "（" + nickname + "）刚刚注册", userId);
   const token = await createSession(db, userId);
   return json({
     ok: true,
@@ -1159,10 +1160,42 @@ async function handleAdminUserDetail(db, request, id) {
   for (const x of adminLogs.results || []) timeline.push({ at: x.created_at, kind: "管理员",
     text: x.actor + " " + x.action + (x.detail ? "：" + x.detail : "") });
   timeline.sort((a, b) => (b.at || 0) - (a.at || 0));
+  const ipRow = await safeFirst(db, "SELECT register_ip FROM users WHERE id = ?", [uid]);
+  const ipHashes = [];
+  if (ipRow && ipRow.register_ip) {
+    const sameIp = await safeFirst(db,
+      "SELECT COUNT(*) AS n FROM users WHERE register_ip = ?", [ipRow.register_ip]);
+    ipHashes.push({ hash: String(ipRow.register_ip).slice(0, 16) + "…",
+      kind: "注册来源", accounts: Number(sameIp && sameIp.n) || 1,
+      at: userRow ? userRow.created_at : null });
+  }
+  const [dmSent, dmRecv, puzzleRow, friendRow, winRow, drawRow] = await Promise.all([
+    safeFirst(db, "SELECT COUNT(*) AS n FROM dms WHERE from_id = ?", [uid]),
+    safeFirst(db, "SELECT COUNT(*) AS n FROM dms WHERE to_id = ?", [uid]),
+    safeFirst(db, "SELECT COUNT(*) AS n FROM user_puzzle_done WHERE user_id = ?", [uid]),
+    safeFirst(db, "SELECT COUNT(*) AS n FROM friends WHERE status = 'accepted' AND (user_id = ? OR friend_id = ?)", [uid, uid]),
+    safeFirst(db, "SELECT COUNT(*) AS n FROM rooms WHERE status = 'finished' AND " +
+      "((white_id = ? AND result = '1-0') OR (black_id = ? AND result = '0-1'))", [uid, uid]),
+    safeFirst(db, "SELECT COUNT(*) AS n FROM rooms WHERE status = 'finished' AND result = '1/2-1/2' AND (white_id = ? OR black_id = ?)", [uid, uid]),
+  ]);
+  const stats = {
+    credit, elo: userRow ? userRow.elo : null,
+    onlineGames: userRow ? (userRow.online_games || 0) : 0,
+    wins: Number(winRow && winRow.n) || 0,
+    draws: Number(drawRow && drawRow.n) || 0,
+    dmsSent: Number(dmSent && dmSent.n) || 0,
+    dmsReceived: Number(dmRecv && dmRecv.n) || 0,
+    puzzlesDone: Number(puzzleRow && puzzleRow.n) || 0,
+    friends: Number(friendRow && friendRow.n) || 0,
+    reportsMade: (reportsMade.results || []).length,
+    reportsAgainst: (reportsAgainst.results || []).length,
+    flags: flags.length,
+    sessions: (sessions.results || []).length,
+  };
   return json({ ok: true, user: userRow, rooms: rooms.results || [], messages: messages.results || [],
     notifications: notifications.results || [], sessions: sessions.results || [],
     reportsMade: reportsMade.results || [], reportsAgainst: reportsAgainst.results || [],
-    credit, creditLog, flags, timeline: timeline.slice(0, 120) });
+    credit, creditLog, flags, timeline: timeline.slice(0, 120), ipHashes, stats });
 }
 
 /* 数据导出：admin 拉全量行，前端生成 CSV */
@@ -1466,6 +1499,100 @@ async function buildAnalytics(db, daysParam) {
       rate: c.eligible ? Math.round((c.returned / c.eligible) * 1000) / 10 : null,
     }));
 
+
+  /* ---- 数据分析算法（自研轻量，思路借鉴公开运营分析/异常检测实践） ---- */
+  const allUsers = await safeAll(db,
+    "SELECT u.id, u.created_at, u.member, u.member_since, u.online_games, " +
+    "(SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id) AS last_seen, " +
+    "(SELECT MAX(s.created_at) FROM sessions s WHERE s.user_id = u.id) AS last_login, " +
+    "(SELECT MIN(r.created_at) FROM rooms r WHERE r.white_id = u.id OR r.black_id = u.id) AS first_room " +
+    "FROM users u WHERE u.role != 'developer' ORDER BY u.id LIMIT 5000");
+  const lastActive = (u) => Math.max(u.last_seen || 0, u.last_login || 0, u.created_at || 0);
+  // 转化漏斗：访问无埋点，以注册为可测起点（口径标注）
+  const fReg = allUsers.length;
+  const fFirst = allUsers.filter((u) => u.first_room || (u.online_games || 0) > 0).length;
+  const fNextDay = allUsers.filter((u) =>
+    beijingDayIndex(lastActive(u)) > beijingDayIndex(u.created_at)).length;
+  const fMember = allUsers.filter((u) => u.member || u.member_since).length;
+  const pctOf = (a, n) => (n ? Math.round((a / n) * 1000) / 10 : null);
+  const funnelSteps = [
+    { key: "visit", label: "访问", count: null, note: "站内无访问埋点，见 Cloudflare Web Analytics" },
+    { key: "register", label: "注册", count: fReg },
+    { key: "firstGame", label: "首局联机", count: fFirst },
+    { key: "nextDay", label: "次日回访", count: fNextDay },
+    { key: "member", label: "会员领取", count: fMember },
+  ];
+  let prevCount = null;
+  for (const st of funnelSteps) {
+    st.rateFromFirst = st.count == null ? null : pctOf(st.count, fReg);
+    st.rateFromPrev = st.count == null || prevCount == null ? null : pctOf(st.count, prevCount);
+    if (st.count != null) prevCount = st.count;
+  }
+  const funnel = { steps: funnelSteps,
+    note: "口径：访问无站内埋点（看 Cloudflare 统计）；注册起为全量非开发者账号；首局=有联机房间记录；次日回访=最后活跃日期晚于注册日（下限）；会员=当前会员或曾开通" };
+  // 留存曲线 D1/D3/D7/D14/D30
+  const retentionCurve = [1, 3, 7, 14, 30].map((day) => {
+    const elig = allUsers.filter((u) => u.created_at <= now - day * DAY_MS);
+    const ret = elig.filter((u) => lastActive(u) >= u.created_at + day * DAY_MS).length;
+    return { day, eligible: elig.length, returned: ret, rate: pctOf(ret, elig.length) };
+  });
+  // 活跃时段热力（北京时间，近30天会话+对局+私信事件）
+  const hourRows = await safeAll(db,
+    "SELECT h, COUNT(*) AS n FROM (" +
+    "SELECT CAST(strftime('%H', (created_at + 28800000) / 1000, 'unixepoch') AS INTEGER) AS h FROM sessions WHERE created_at >= ? " +
+    "UNION ALL SELECT CAST(strftime('%H', (created_at + 28800000) / 1000, 'unixepoch') AS INTEGER) FROM rooms WHERE created_at >= ? " +
+    "UNION ALL SELECT CAST(strftime('%H', (created_at + 28800000) / 1000, 'unixepoch') AS INTEGER) FROM dms WHERE created_at >= ?" +
+    ") GROUP BY h", [now - 30 * DAY_MS, now - 30 * DAY_MS, now - 30 * DAY_MS]);
+  const hourMap = new Map(hourRows.map((r) => [Number(r.h), Number(r.n) || 0]));
+  const hours = Array.from({ length: 24 }, (_, h) => ({ hour: h, count: hourMap.get(h) || 0 }));
+  const peak = hours.reduce((a, b) => (b.count > a.count ? b : a), hours[0]);
+  const hourHeatmap = { hours, peakHour: peak.count ? peak.hour : null,
+    note: "口径：近30天登录会话+建房+私信事件按北京时间小时聚合" };
+  // ELO 正态拟合（均值/标准差 -> 各桶期望人数）
+  let eloFit = { mean: eloStats.avg, std: null, median: eloStats.median, buckets: [] };
+  if (elos.length >= 2 && eloStats.avg != null) {
+    const mean = elos.reduce((a, b) => a + b, 0) / elos.length;
+    const std = Math.sqrt(elos.reduce((a, b) => a + (b - mean) ** 2, 0) / elos.length) || 1;
+    const cdf = (x) => 0.5 * (1 + Math.tanh(0.7978845608 * (x / std) * (1 + 0.044715 * (x / std) ** 2)));
+    eloFit = { mean: Math.round(mean), std: Math.round(std), median: eloStats.median,
+      buckets: eloBuckets.map((b, i) => {
+        const lo = i === 0 ? 0 : cdf(b.min - mean);
+        const hi = i === eloBuckets.length - 1 ? 1 : cdf(b.max - mean);
+        return { label: b.label, count: b.count,
+          expected: Math.round((hi - lo) * elos.length * 10) / 10 };
+      }),
+      note: "正态分布拟合期望人数（样本小仅供参考）" };
+  }
+  // 增长趋势预测：近14天注册线性回归 + 7日移动平均，预测未来7天累计
+  const regSeries = daily.slice(-14).map((d) => d.registrations);
+  const nReg = regSeries.length;
+  const xMean = (nReg - 1) / 2;
+  const yMean = nReg ? regSeries.reduce((a, b) => a + b, 0) / nReg : 0;
+  let num = 0, den = 0;
+  regSeries.forEach((y, x) => { num += (x - xMean) * (y - yMean); den += (x - xMean) ** 2; });
+  const slope = den ? num / den : 0;
+  const dailyAvg7 = Math.round((daily.slice(-7).reduce((a, d) => a + d.registrations, 0) / 7) * 100) / 100;
+  let forecastUsers = cumulative;
+  const forecast = Array.from({ length: 7 }, (_, i) => {
+    const add = Math.max(0, yMean + slope * (nReg + i - xMean));
+    forecastUsers += add;
+    return { date: dayIndexLabel(todayIdx + i + 1),
+      newUsers: Math.round(add * 10) / 10, users: Math.round(forecastUsers) };
+  });
+  const growthForecast = { dailyAvg7, slopePerDay: Math.round(slope * 1000) / 1000,
+    forecast, note: "近14天注册线性回归外推7天，样本小仅供参考" };
+  // 用户分层
+  const seg = { active: 0, dormant: 0, churned: 0, newUsers: 0 };
+  for (const u of allUsers) {
+    const idle = now - lastActive(u);
+    if (now - u.created_at < 7 * DAY_MS) seg.newUsers++;
+    if (idle < 7 * DAY_MS) seg.active++;
+    else if (idle < 30 * DAY_MS) seg.dormant++;
+    else seg.churned++;
+  }
+  const userSegments = { ...seg, total: allUsers.length,
+    definitions: "活跃=7天内有活跃；沉睡=7-30天未活跃；流失=30天以上未活跃；新用户=注册7天内（与活跃可重叠）。活跃口径为会话下限" };
+
   const today = daily[daily.length - 1] || {};
   return {
     ok: true, generatedAt: now, rangeDays: days, daily,
@@ -1530,6 +1657,7 @@ async function buildAnalytics(db, daysParam) {
       open: Number(reportRow.open) || 0,
       closed: Number(reportRow.closed) || 0,
     },
+    funnel, retentionCurve, hourHeatmap, eloFit, growthForecast, userSegments,
   };
 }
 
@@ -1560,7 +1688,7 @@ async function buildRiskList(db) {
       credit: u.credit == null ? 100 : u.credit,
       ipGroup: 0, pendingFlags: 0, confirmedFlags: 0, pendingDeduct: 0,
       aiAbnormalConfidence: 0, openReports: 0, totalReports: 0,
-      dms24h: 0, dmRecipients24h: 0, eloGain7d: 0, score: 0, reasons: [],
+      dms24h: 0, dmRecipients24h: 0, eloGain7d: 0, score: 0, reasons: [], reasonDetails: [],
     });
   }
   for (const u of users) {
@@ -1614,40 +1742,41 @@ async function buildRiskList(db) {
     let score = 0;
     if (e.pendingFlags) {
       score += Math.min(36, e.pendingFlags * 18);
-      e.reasons.push("待审标记 " + e.pendingFlags + " 条");
+      e.reasons.push("待审标记 " + e.pendingFlags + " 条"); e.reasonDetails.push({label:"待审标记 "+e.pendingFlags+" 条",points:Math.round(Math.min(36,e.pendingFlags*18))});
     }
     if (e.aiAbnormalConfidence) {
       score += e.aiAbnormalConfidence * 0.15;
-      e.reasons.push("AI 评审疑似异常（置信度 " + e.aiAbnormalConfidence + "%）");
+      e.reasons.push("AI 评审疑似异常（置信度 " + e.aiAbnormalConfidence + "%）"); e.reasonDetails.push({label:"AI 评审疑似异常（置信度 "+e.aiAbnormalConfidence+"%）",points:Math.round(e.aiAbnormalConfidence*0.15)});
     }
     if (e.confirmedFlags) {
       score += Math.min(20, e.confirmedFlags * 10);
-      e.reasons.push("历史确认标记 " + e.confirmedFlags + " 条");
+      e.reasons.push("历史确认标记 " + e.confirmedFlags + " 条"); e.reasonDetails.push({label:"历史确认标记 "+e.confirmedFlags+" 条",points:Math.min(20,e.confirmedFlags*10)});
     }
     if (e.openReports) {
       score += Math.min(24, e.openReports * 12);
-      e.reasons.push("待处理举报 " + e.openReports + " 条");
+      e.reasons.push("待处理举报 " + e.openReports + " 条"); e.reasonDetails.push({label:"待处理举报 "+e.openReports+" 条",points:Math.min(24,e.openReports*12)});
     }
     if (e.credit < 100) {
       score += Math.min(20, (100 - e.credit) * 0.4);
-      e.reasons.push("信誉分 " + e.credit);
+      e.reasons.push("信誉分 " + e.credit); e.reasonDetails.push({label:"信誉分 "+e.credit,points:Math.round(Math.min(20,(100-e.credit)*0.4))});
     }
     if (e.ipGroup >= 3) {
       score += e.ipGroup >= 5 ? 15 : 10;
-      e.reasons.push("同注册来源账号 " + e.ipGroup + " 个");
+      e.reasons.push("同注册来源账号 " + e.ipGroup + " 个"); e.reasonDetails.push({label:"同注册来源账号 "+e.ipGroup+" 个",points:e.ipGroup>=5?15:10});
     }
     if (e.dms24h >= 50 || e.dmRecipients24h >= 10) {
       score += 10;
       e.reasons.push("24 小时私信 " + e.dms24h + " 条 / " +
         e.dmRecipients24h + " 位收件人");
+      e.reasonDetails.push({label:"24 小时私信 "+e.dms24h+" 条 / "+e.dmRecipients24h+" 位收件人",points:10});
     }
     if (e.eloGain7d >= 150) {
       score += e.eloGain7d >= 250 ? 15 : 10;
-      e.reasons.push("近 7 天 ELO +" + e.eloGain7d);
+      e.reasons.push("近 7 天 ELO +" + e.eloGain7d); e.reasonDetails.push({label:"近 7 天 ELO +"+e.eloGain7d,points:e.eloGain7d>=250?15:10});
     }
     if (e.pendingFlags && now - e.createdAt < DAY_MS) {
       score += 5;
-      e.reasons.push("新注册账号");
+      e.reasons.push("新注册账号"); e.reasonDetails.push({label:"新注册账号",points:5});
     }
     e.score = Math.min(100, Math.round(score));
     e.level = e.score >= 60 ? "high" : e.score >= 35 ? "medium" : "low";
@@ -2427,6 +2556,194 @@ async function notify(db, userId, type, title, body) {
   } catch (e) { /* 推送失败不影响主操作 */ }
 }
 
+
+/* 哨兵告警：新注册/新举报/异常标记 -> 开发者站内通知+推送（notify 内含推送） */
+async function sentinelAlertsEnabled(db) {
+  try {
+    const row = await db.prepare("SELECT value FROM settings WHERE key = 'sentinel_alerts'").first();
+    if (!row) return true;
+    const v = JSON.parse(row.value);
+    return v.enabled !== false;
+  } catch (e) { return true; }
+}
+async function sentinelAlert(db, kind, title, body, excludeUserId) {
+  try {
+    if (!(await sentinelAlertsEnabled(db))) return;
+    const devs = await db.prepare("SELECT id FROM users WHERE role = 'developer'").all();
+    for (const d of devs.results || []) {
+      if (excludeUserId && d.id === excludeUserId) continue;
+      await notify(db, d.id, "sentinel_" + kind, title, body);
+    }
+  } catch (e) { /* 告警失败不阻塞主流程 */ }
+}
+async function handleAdminAlerts(db, request) {
+  const { user, error } = await adminUser(db, request);
+  if (error) return error;
+  if (request.method === "GET") return json({ ok: true, enabled: await sentinelAlertsEnabled(db) });
+  const body = (await readJson(request)) || {};
+  const enabled = body.enabled !== false;
+  await db.prepare("INSERT INTO settings (key, value) VALUES ('sentinel_alerts', ?) " +
+    "ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(JSON.stringify({ enabled })).run();
+  await adminLog(db, user.username, "哨兵告警开关", "", enabled ? "开" : "关");
+  return json({ ok: true, enabled });
+}
+async function handleAdminRealtime(db, request) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const now = Date.now();
+  const today = startOfTodayBeijing(now);
+  const c = async (sql, args) => {
+    const r = await safeFirst(db, sql, args);
+    return Number(r && r.n) || 0;
+  };
+  const [online, activeRooms, waitingRooms, registrations, games, reports, pendingFlags, dms, messages, openReports, totalUsers] = await Promise.all([
+    c("SELECT COUNT(DISTINCT user_id) AS n FROM sessions WHERE last_seen_at >= ?", [now - 180000]),
+    c("SELECT COUNT(*) AS n FROM rooms WHERE status = 'active'"),
+    c("SELECT COUNT(*) AS n FROM rooms WHERE status = 'waiting'"),
+    c("SELECT COUNT(*) AS n FROM users WHERE created_at >= ?", [today]),
+    c("SELECT COUNT(*) AS n FROM rooms WHERE created_at >= ?", [today]),
+    c("SELECT COUNT(*) AS n FROM reports WHERE created_at >= ?", [today]),
+    c("SELECT COUNT(*) AS n FROM moderation_flags WHERE status = 'pending'"),
+    c("SELECT COUNT(*) AS n FROM dms WHERE created_at >= ?", [now - 3600000]),
+    c("SELECT COUNT(*) AS n FROM messages WHERE created_at >= ?", [now - 3600000]),
+    c("SELECT COUNT(*) AS n FROM reports WHERE status = 'open'"),
+    c("SELECT COUNT(*) AS n FROM users"),
+  ]);
+  return json({ ok: true, online, activeRooms, waitingRooms, totalUsers,
+    today: { registrations, games, reports, pendingFlags, openReports },
+    lastHour: { dms, messages }, serverTime: now,
+    alertsEnabled: await sentinelAlertsEnabled(db) });
+}
+async function handleAdminUsersBatch(db, request) {
+  const { user, error } = await adminUser(db, request);
+  if (error) return error;
+  const body = (await readJson(request)) || {};
+  const action = body.action;
+  if (!["member", "notify", "mute", "ban"].includes(action)) return fail(400, "未知批量操作");
+  const ids = [...new Set((Array.isArray(body.ids) ? body.ids : [])
+    .map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 200);
+  if (!ids.length) return fail(400, "请选择用户");
+  const days = Math.max(0, Math.min(3650, Number(body.days) || 0));
+  const hours = Math.max(0, Math.min(24 * 365, Number(body.hours) || (Number(body.minutes) ? Number(body.minutes) / 60 : (action === "ban" && days ? days * 24 : 0))));
+  const title = String(body.title || "").trim().slice(0, 80);
+  const text = String(body.body || "").trim().slice(0, 500);
+  if (action === "notify" && !title) return fail(400, "通知标题不能为空");
+  const results = [];
+  for (const id of ids) {
+    const target = await db.prepare("SELECT id, username, role, member, member_until FROM users WHERE id = ?")
+      .bind(id).first().catch(() => null);
+    if (!target) { results.push({ id, ok: false, error: "用户不存在" }); continue; }
+    if (target.role === "developer" && (action === "ban" || action === "mute")) {
+      results.push({ id, username: target.username, ok: false, error: "开发者账号跳过" }); continue;
+    }
+    if (id === user.id && action === "ban") {
+      results.push({ id, username: target.username, ok: false, error: "不能封禁自己" }); continue;
+    }
+    try {
+      if (action === "member") {
+        const base = target.member && target.member_until && target.member_until > Date.now()
+          ? target.member_until : Date.now();
+        const until = days > 0 ? base + days * 86400000 : null;
+        await db.prepare("UPDATE users SET member = 1, member_since = COALESCE(member_since, ?), member_until = ? WHERE id = ?")
+          .bind(Date.now(), until, id).run();
+        await notify(db, id, "member", "会员已开通",
+          days > 0 ? "会员有效期至 " + new Date(until).toISOString().slice(0, 10) : "永久会员");
+      } else if (action === "notify") {
+        await notify(db, id, "admin", title, text);
+      } else if (action === "mute") {
+        const until = hours > 0 ? Date.now() + hours * 3600000 : null;
+        await db.prepare("UPDATE users SET chat_muted = 1, chat_muted_until = ? WHERE id = ?")
+          .bind(until, id).run();
+        await notify(db, id, "mute", "你已被禁言",
+          "房间聊天暂时不能发言" + (until ? "，至 " + new Date(until).toISOString().slice(0, 16).replace("T", " ") + " UTC" : ""));
+      } else if (action === "ban") {
+        const reason = String(body.reason || "违反社区规则").slice(0, 100);
+        const until = hours > 0 ? Date.now() + hours * 3600000 : null;
+        await db.prepare("UPDATE users SET banned = 1, ban_reason = ?, ban_until = ? WHERE id = ?")
+          .bind(reason, until, id).run();
+        await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id).run();
+        await notify(db, id, "ban", "账号已被封禁",
+          reason + (until ? "（至 " + new Date(until).toISOString().slice(0, 16).replace("T", " ") + " UTC）" : "（永久）") + "。" + APPEAL_TEXT);
+      }
+      results.push({ id, username: target.username, ok: true });
+    } catch (e) {
+      results.push({ id, username: target.username, ok: false, error: "操作失败" });
+    }
+  }
+  const done = results.filter((r) => r.ok).length;
+  await adminLog(db, user.username, "批量操作:" + action, done + "/" + ids.length + " 人",
+    action === "member" ? (days > 0 ? days + " 天" : "永久") : action === "notify" ? title : hours > 0 ? hours + " 小时" : "永久");
+  return json({ ok: true, action, done, total: ids.length, results });
+}
+/* 阈值模拟：按参数重算各规则命中数（只读预览，不写标记） */
+async function simulateThresholds(db, p) {
+  const now = Date.now();
+  const rooms = await safeAll(db,
+    "SELECT code, white_id, black_id, moves, result, reason, updated_at FROM rooms " +
+    "WHERE status = 'finished' AND white_id IS NOT NULL AND black_id IS NOT NULL " +
+    "AND updated_at >= ? ORDER BY updated_at DESC LIMIT 1000", [now - 7 * 86400000]);
+  let shortResign = 0;
+  const pair = new Map();
+  for (const r of rooms) {
+    const plies = parseMoves(r).length;
+    const resign = r.reason === "白方认输" || r.reason === "黑方认输";
+    if (resign && plies >= 4 && plies < p.shortGamePlies) shortResign++;
+    if (r.result === "1-0" || r.result === "0-1") {
+      const w = r.result === "1-0" ? r.white_id : r.black_id;
+      const l = r.result === "1-0" ? r.black_id : r.white_id;
+      const k = w + ">" + l;
+      if (!pair.has(k)) pair.set(k, []);
+      pair.get(k).push(r.updated_at);
+    }
+  }
+  let oneWay = 0;
+  for (const times of pair.values()) {
+    if (times.length >= p.sameOpponentGames &&
+        Math.max(...times) - Math.min(...times) <= 86400000) oneWay += 2;
+  }
+  let bulkRegister = 0;
+  const groups = await safeAll(db,
+    "SELECT register_ip, COUNT(*) AS n FROM users WHERE register_ip IS NOT NULL " +
+    "GROUP BY register_ip HAVING n >= ?", [Math.max(2, p.bulkRegisterCount)]);
+  for (const g of groups) {
+    const members = await safeAll(db,
+      "SELECT id, created_at FROM users WHERE register_ip = ? ORDER BY created_at", [g.register_ip]);
+    let hit = 0;
+    for (let i = 0; i < members.length; i++) {
+      const inWin = members.filter((m) => m.created_at >= members[i].created_at &&
+        m.created_at < members[i].created_at + p.bulkRegisterWindowMin * 60000);
+      hit = Math.max(hit, inWin.length);
+    }
+    if (hit >= p.bulkRegisterCount) bulkRegister += hit - 1;
+  }
+  const dmRow = await safeFirst(db,
+    "SELECT COUNT(*) AS n FROM (SELECT from_id FROM dms WHERE created_at >= ? " +
+    "GROUP BY from_id HAVING COUNT(*) >= ?)", [now - 3600000, p.dmPerHour]);
+  return { shortResign, oneWay, bulkRegister, dmSpam: Number(dmRow && dmRow.n) || 0 };
+}
+const SIM_DEFAULTS = { shortGamePlies: 20, sameOpponentGames: 5, bulkRegisterCount: 3, bulkRegisterWindowMin: 60, dmPerHour: 90 };
+async function handleAdminAlgorithmSimulate(db, request) {
+  const { error } = await adminUser(db, request);
+  if (error) return error;
+  const body = (await readJson(request)) || {};
+  const raw = body.params || body || {};
+  const clamp = (v, d, lo, hi) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.max(lo, Math.min(hi, Math.round(n))) : d;
+  };
+  const params = {
+    shortGamePlies: clamp(raw.shortGamePlies, SIM_DEFAULTS.shortGamePlies, 5, 60),
+    sameOpponentGames: clamp(raw.sameOpponentGames, SIM_DEFAULTS.sameOpponentGames, 2, 20),
+    bulkRegisterCount: clamp(raw.bulkRegisterCount, SIM_DEFAULTS.bulkRegisterCount, 2, 20),
+    bulkRegisterWindowMin: clamp(raw.bulkRegisterWindowMin, SIM_DEFAULTS.bulkRegisterWindowMin, 5, 10080),
+    dmPerHour: clamp(raw.dmPerHour, SIM_DEFAULTS.dmPerHour, 5, 500),
+  };
+  const [current, simulated] = await Promise.all([
+    simulateThresholds(db, SIM_DEFAULTS), simulateThresholds(db, params)]);
+  return json({ ok: true, defaults: SIM_DEFAULTS, params, current, simulated });
+}
+
 async function handlePushSubscribe(db, request, env) {
   const user = await authUser(db, request);
   if (!user) return fail(401, "登录已过期，请重新登录");
@@ -2661,6 +2978,7 @@ async function handleReport(db, request, ctx) {
   const ins = await db.prepare(
     "INSERT INTO reports (reporter_id, target_id, reason, context, status, created_at) VALUES (?, ?, ?, ?, 'open', ?)"
   ).bind(user.id, targetId, reason, String(body.context || "").slice(0, 200), Date.now()).run();
+  await sentinelAlert(db, "report", "哨兵告警：新举报", "@" + user.username + " 举报了 user#" + targetId + "：" + reason, user.id);
   // 新举报自动 AI 预审：失败绝不阻塞举报成功
   try {
     const cfg = await loadAiConfig(db);
@@ -3851,6 +4169,8 @@ async function handleAdminScan(db, request) {
   ).first().catch(() => null);
   await adminLog(db, user.username, "异常检测扫描", "",
     "新增标记 " + created + "，AI 已评审 " + aiReviewed);
+  if (created) await sentinelAlert(db, "flag", "哨兵告警：新增异常标记",
+    "异常扫描新增 " + created + " 条标记，待审共 " + (pending ? pending.n : created) + " 条", user.id);
   return json({ ok: true, created, aiReviewed, pending: pending ? pending.n : 0 });
 }
 
@@ -4299,9 +4619,14 @@ async function buildAlgorithmStats(db) {
     safeFirst(db, "SELECT SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) AS open, " +
       "SUM(CASE WHEN status!='open' THEN 1 ELSE 0 END) AS closed, COUNT(*) AS total FROM reports"),
   ]);
-  return { ok: true, generatedAt: Date.now(), rules, totals, riskDistribution: riskDist,
+  const falsePositives = (await safeAll(db,
+    "SELECT f.id, f.kind, f.detail, f.deduct, f.created_at, f.resolved_at, f.room_code, " +
+    "u.username, u.nickname FROM moderation_flags f JOIN users u ON u.id = f.user_id " +
+    "WHERE f.status = 'ignored' ORDER BY f.id DESC LIMIT 30"))
+    .map((f) => ({ ...f, label: FLAG_KIND_LABELS[f.kind] || f.kind }));
+  return { ok: true, generatedAt: Date.now(), rules, totals, riskDistribution: riskDist, falsePositives,
     riskTop: risk.slice(0, 10).map((r) => ({ id: r.id, username: r.username,
-      nickname: r.nickname, score: r.score, level: r.level, reasons: r.reasons })),
+      nickname: r.nickname, score: r.score, level: r.level, reasons: r.reasons, reasonDetails: r.reasonDetails })),
     aiTrend: trend, aiFeedback,
     reports: { open: Number(reportRow && reportRow.open) || 0,
       closed: Number(reportRow && reportRow.closed) || 0,
@@ -4453,7 +4778,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.37.2", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
+    return json({ ok: true, service: "ykx-chess", version: "1.37.3", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
   }
   if (path === "/api/config" && request.method === "GET") {
     return json({ ok: true, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
@@ -4479,6 +4804,10 @@ export async function onRequest(context) {
     if (path === "/api/admin/risk" && request.method === "GET") return await handleAdminRisk(env.DB, request);
     if (path === "/api/admin/algorithm" && request.method === "GET") return await handleAdminAlgorithm(env.DB, request);
     if (path === "/api/admin/ai-global") return await handleAdminAiGlobal(env.DB, request);
+    if (path === "/api/admin/realtime" && request.method === "GET") return await handleAdminRealtime(env.DB, request);
+    if (path === "/api/admin/alerts") return await handleAdminAlerts(env.DB, request);
+    if (path === "/api/admin/users/batch" && request.method === "POST") return await handleAdminUsersBatch(env.DB, request);
+    if (path === "/api/admin/algorithm/simulate" && request.method === "POST") return await handleAdminAlgorithmSimulate(env.DB, request);
     const adminDetailMatch = path.match(/^\/api\/admin\/users\/(\d+)\/detail$/);
     if (adminDetailMatch && request.method === "GET") return await handleAdminUserDetail(env.DB, request, adminDetailMatch[1]);
     if (path === "/api/admin/broadcast" && request.method === "POST") return await handleAdminBroadcast(env.DB, request);

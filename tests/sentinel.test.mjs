@@ -137,22 +137,22 @@ test("sentinel analytics, risk, scan rules, ai feedback", { skip: !DatabaseSync 
     assert.equal((await call("/api/admin/risk", "GET", undefined, normal.body.token)).status, 403);
 
     // 分析接口
-    const an = await call("/api/admin/analytics?days=14", "GET", undefined, devToken);
-    assert.equal(an.status, 200);
-    assert.equal(an.body.daily.length, 14);
-    assert.ok(an.body.summary.users >= 15);
-    assert.equal(an.body.summary.members, 1);
-    assert.equal(an.body.summary.puzzlesDone, 2);
-    assert.ok(an.body.summary.dauToday >= 1);
-    const histSum = an.body.elo.histogram.reduce((a, b) => a + b.count, 0);
-    assert.equal(histSum, an.body.elo.count);
-    assert.ok(an.body.retention.eligible >= 2);
-    assert.ok(an.body.retention.returned7d >= 1);
-    assert.equal(an.body.activity.claimed.early, 1);
-    assert.equal(an.body.activity.checkedInToday, 1);
-    const lastDay = an.body.daily[an.body.daily.length - 1];
-    assert.equal(lastDay.cumulativeUsers, an.body.summary.users);
-    assert.ok(!JSON.stringify(an.body).includes("hashburst"));
+    const an2 = await call("/api/admin/analytics?days=14", "GET", undefined, devToken);
+    assert.equal(an2.status, 200);
+    assert.equal(an2.body.daily.length, 14);
+    assert.ok(an2.body.summary.users >= 15);
+    assert.equal(an2.body.summary.members, 1);
+    assert.equal(an2.body.summary.puzzlesDone, 2);
+    assert.ok(an2.body.summary.dauToday >= 1);
+    const histSum = an2.body.elo.histogram.reduce((a, b) => a + b.count, 0);
+    assert.equal(histSum, an2.body.elo.count);
+    assert.ok(an2.body.retention.eligible >= 2);
+    assert.ok(an2.body.retention.returned7d >= 1);
+    assert.equal(an2.body.activity.claimed.early, 1);
+    assert.equal(an2.body.activity.checkedInToday, 1);
+    const lastDay = an2.body.daily[an2.body.daily.length - 1];
+    assert.equal(lastDay.cumulativeUsers, an2.body.summary.users);
+    assert.ok(!JSON.stringify(an2.body).includes("hashburst"));
 
     // 导出分析 CSV 数据源
     const exp = await call("/api/admin/export?type=analytics&days=7", "GET", undefined, devToken);
@@ -219,6 +219,60 @@ test("sentinel analytics, risk, scan rules, ai feedback", { skip: !DatabaseSync 
     assert.deepEqual(ag.body.reports, []);
     const agPost = await call("/api/admin/ai-global", "POST", { days: 30 }, devToken);
     assert.equal(agPost.status, 400);
+
+    // v1.37.3 实时大屏 / 告警 / 批量 / 模拟 / 详情增强
+    const rt = await call("/api/admin/realtime", "GET", undefined, devToken);
+    assert.equal(rt.status, 200);
+    assert.equal(typeof rt.body.online, "number");
+    assert.equal(typeof rt.body.today.registrations, "number");
+    assert.equal(rt.body.alertsEnabled, true);
+    const alertsOff = await call("/api/admin/alerts", "POST", { enabled: false }, devToken);
+    assert.equal(alertsOff.body.enabled, false);
+    const alertsGet = await call("/api/admin/alerts", "GET", undefined, devToken);
+    assert.equal(alertsGet.body.enabled, false);
+    await call("/api/admin/alerts", "POST", { enabled: true }, devToken);
+    // 新注册触发开发者告警通知
+    const before = sql.prepare("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND type = 'sentinel_register'").get(devId).n;
+    const reg2 = await call("/api/auth/register", "POST", { username: "newbie99", password: "testpass123" });
+    assert.equal(reg2.status, 200);
+    const after = sql.prepare("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND type = 'sentinel_register'").get(devId).n;
+    assert.equal(after, before + 1);
+    // 批量发会员 + 批量禁言（开发者跳过）
+    const batch = await call("/api/admin/users/batch", "POST",
+      { ids: [retained, devId], action: "member", days: 7 }, devToken);
+    assert.equal(batch.status, 200);
+    assert.equal(batch.body.done, 2);
+    const batchMute = await call("/api/admin/users/batch", "POST",
+      { ids: [retained, devId], action: "mute", hours: 1 }, devToken);
+    assert.equal(batchMute.body.done, 1);
+    // 阈值模拟不保存
+    const flagsBefore = sql.prepare("SELECT COUNT(*) AS n FROM moderation_flags").get().n;
+    const sim = await call("/api/admin/algorithm/simulate", "POST",
+      { params: { shortGamePlies: 10, sameOpponentGames: 3, bulkRegisterCount: 3, bulkRegisterWindowMin: 60, dmPerHour: 50 } }, devToken);
+    assert.equal(sim.status, 200);
+    assert.equal(typeof sim.body.current.shortResign, "number");
+    assert.equal(typeof sim.body.simulated.oneWay, "number");
+    assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM moderation_flags").get().n, flagsBefore);
+    // 风险解释 + 误报案例 + 详情增强
+    assert.ok(risk.body.risk[0].reasonDetails.length >= 1);
+    assert.equal(typeof risk.body.risk[0].reasonDetails[0].points, "number");
+    assert.ok(Array.isArray(algo.body.falsePositives));
+    const detail = await call("/api/admin/users/" + retained + "/detail", "GET", undefined, devToken);
+    assert.equal(detail.status, 200);
+    assert.ok(Array.isArray(detail.body.timeline));
+    assert.ok(Array.isArray(detail.body.ipHashes));
+    assert.equal(typeof detail.body.stats.wins, "number");
+    assert.equal(typeof detail.body.stats.dmsSent, "number");
+
+    const insightsRes = await call("/api/admin/analytics?days=30", "GET", undefined, devToken);
+    assert.equal(insightsRes.status, 200);
+    assert.equal(insightsRes.body.funnel.steps.length, 5);
+    assert.equal(insightsRes.body.funnel.steps[0].count, null);
+    assert.equal(insightsRes.body.retentionCurve.length, 5);
+    assert.equal(insightsRes.body.hourHeatmap.hours.length, 24);
+    assert.ok(Array.isArray(insightsRes.body.eloFit.buckets));
+    assert.equal(insightsRes.body.growthForecast.forecast.length, 7);
+    assert.equal(typeof insightsRes.body.userSegments.active, "number");
   } finally {
     sql.close();
   }
