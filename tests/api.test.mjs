@@ -1029,6 +1029,15 @@ test("credit: violation deduct with daily cap, ladder ban, appeal text", async (
   await call(db, "POST", `/api/admin/users/${uid}/ban`, { banned: false }, admin.body.token);
   r = await call(db, "POST", `/api/admin/users/${uid}/credit`, { delta: 45 }, admin.body.token);
   assert.equal(r.body.credit, 100);
+  // 违规拦截只记类别不存原文：私信发链接 -> 类别「链接」，信誉记录可核对
+  const relogin = await call(db, "POST", "/api/auth/login", { username: "cplayer", password: "secret123" });
+  const dm = await call(db, "POST", `/api/dms/${db._users[0].id}`, { body: "see https://example.com" }, relogin.body.token);
+  assert.equal(dm.status, 400);
+  assert.ok(dm.body.error.includes("类别：链接"));
+  assert.ok(!dm.body.error.includes("example.com"));
+  const logAfter = await call(db, "GET", "/api/me/credit", undefined, relogin.body.token);
+  assert.ok(logAfter.body.log.some((l) => l.reason === "违规留言（类别：链接）"));
+  assert.ok(!JSON.stringify(logAfter.body.log).includes("example.com"));
   // 开发者豁免
   const devAdj = await call(db, "POST", `/api/admin/users/${db._users[0].id}/credit`, { delta: -50 }, admin.body.token);
   assert.equal(devAdj.status, 400);

@@ -2284,9 +2284,13 @@ async function handleSpectate(db, request, code) {
 
 /* ---------------- 房间聊天（带审查） ---------------- */
 
-const CHAT_BANNED_WORDS = [
-  "傻逼", "煞笔", "sb", "nmsl", "cnm", "操你", "草你", "妈的",
-  "加微信", "加qq", "加q", "刷单", "赌博", "博彩", "色情", "裸聊", "代练", "外挂出售",
+/* 命中词只记录类别、不存原文，申诉时可核对类别 */
+const CHAT_BANNED_CATEGORIES = [
+  ["辱骂/脏话", ["傻逼", "煞笔", "sb", "nmsl", "cnm", "操你", "草你", "妈的"]],
+  ["站外联系/广告", ["加微信", "加qq", "加q", "刷单"]],
+  ["赌博", ["赌博", "博彩"]],
+  ["色情", ["色情", "裸聊"]],
+  ["作弊服务", ["代练", "外挂出售"]],
 ];
 const BANNED_EN_SET = new Set([
   ...BANNED_EN,
@@ -2295,24 +2299,27 @@ const BANNED_EN_SET = new Set([
   "dick", "pussy", "cunt", "motherfucker", "whore", "slut",
 ]);
 
+/* 返回命中类别（不返回/不保存原文与命中词本身） */
 function chatViolation(text) {
   const lower = text.toLowerCase().replace(/\s+/g, "");
-  for (const word of CHAT_BANNED_WORDS) {
-    if (lower.includes(word)) return word;
+  for (const [category, words] of CHAT_BANNED_CATEGORIES) {
+    for (const word of words) {
+      if (lower.includes(word)) return category;
+    }
   }
   for (const word of BANNED_ZH) {
-    if (lower.includes(word)) return word;
+    if (lower.includes(word)) return "中文敏感词";
   }
   // 英文按词匹配，避免 class/analysis 这类误伤；短语做子串匹配
   const tokens = text.toLowerCase().match(/[a-z][a-z'-]*/g) || [];
   for (const token of tokens) {
-    if (BANNED_EN_SET.has(token)) return token;
+    if (BANNED_EN_SET.has(token)) return "英文敏感词";
   }
   const spaced = " " + text.toLowerCase().replace(/\s+/g, " ") + " ";
   for (const word of BANNED_EN) {
-    if (word.includes(" ") && spaced.includes(word)) return word;
+    if (word.includes(" ") && spaced.includes(word)) return "英文敏感词";
   }
-  if (/(1[3-9]\d{9})/.test(text)) return "手机号";
+  if (/(1[3-9]\d{9})/.test(text)) return "联系方式（手机号）";
   if (/(https?:\/\/|www\.)/i.test(text)) return "链接";
   return null;
 }
@@ -2352,8 +2359,8 @@ async function handleChatSend(db, request, code) {
   }
   const violation = chatViolation(text);
   if (violation) {
-    await deductViolation(db, user, "违规留言");
-    return fail(400, "消息未通过审查（包含违规内容），信誉分 -2");
+    await deductViolation(db, user, "违规留言（类别：" + violation + "）");
+    return fail(400, "消息未通过审查（类别：" + violation + "），信誉分 -2；原文不保存，申诉时请说明类别与时间");
   }
   if (me.role !== "developer") {
     const limit = me.member ? 200 : 50;
@@ -3570,9 +3577,10 @@ async function handleActivitySuggest(db, request) {
   const text = String(body.body || "").trim();
   if (text.length < 10) return fail(400, "建议至少 10 个字");
   if (text.length > 500) return fail(400, "建议最多 500 个字");
-  if (chatViolation(text)) {
-    await deductViolation(db, user, "违规留言");
-    return fail(400, "建议未通过审查（包含违规内容），信誉分 -2");
+  const suggestViolation = chatViolation(text);
+  if (suggestViolation) {
+    await deductViolation(db, user, "违规留言（类别：" + suggestViolation + "）");
+    return fail(400, "建议未通过审查（类别：" + suggestViolation + "），信誉分 -2；原文不保存，申诉时请说明类别与时间");
   }
   const cnt = await db.prepare(
     "SELECT COUNT(*) AS n FROM suggestions WHERE user_id = ?"
@@ -4783,7 +4791,7 @@ export async function onRequest(context) {
       maintenanceMessage = m.message;
       maintenanceSchedule = m.schedule;
     }
-    return json({ ok: true, service: "ykx-chess", version: "1.38.6", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
+    return json({ ok: true, service: "ykx-chess", version: "1.38.7", db: Boolean(env.DB), maintenance, maintenanceMessage, maintenanceSchedule, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
   }
   if (path === "/api/config" && request.method === "GET") {
     return json({ ok: true, turnstileSiteKey: env.TURNSTILE_SITE_KEY || null });
@@ -4941,9 +4949,10 @@ export async function onRequest(context) {
         const body = (await readJson(request)) || {};
         const text = String(body.body || "").trim().slice(0, 500);
         if (!text) return fail(400, "消息不能为空");
-        if (chatViolation(text)) {
-          await deductViolation(env.DB, user, "违规留言");
-          return fail(400, "消息未通过审查（包含违规内容），信誉分 -2");
+        const dmViolation = chatViolation(text);
+        if (dmViolation) {
+          await deductViolation(env.DB, user, "违规留言（类别：" + dmViolation + "）");
+          return fail(400, "消息未通过审查（类别：" + dmViolation + "），信誉分 -2；原文不保存，申诉时请说明类别与时间");
         }
         const other = await env.DB.prepare(
           "SELECT id, banned, role FROM users WHERE id = ?").bind(otherId).first();
