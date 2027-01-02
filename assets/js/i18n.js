@@ -10,6 +10,20 @@
   var ONBOARDED_KEY = "ykx-chess.onboarded";
 
   var DICT = {
+    "每日谜题": "Daily puzzle", "免费开源 · 初学者平台": "Free & open source · For beginners",
+    "免费 · 开源 · 免注册直接玩": "Free · Open source · No sign-up needed",
+    "免费开源的初学者国际象棋平台": "Free, open-source chess for beginners",
+    "20 节课程一步步学，117 道谜题练手感，简单 AI 陪你下第一盘。代码 MIT 开源，浏览器打开就能玩。": "Learn step by step with 20 lessons, practice with 117 puzzles, and play your first game against an easy AI. MIT open source, right in your browser.",
+    "开始课程": "Start the course", "继续课程": "Continue the course",
+    "一键开局 · 简单 AI": "Play now · Easy AI",
+    "第一次下国际象棋？": "New to chess?",
+    "不用注册：先上第一节课，或直接和简单 AI 下一盘": "No sign-up needed: take the first lesson, or play an easy AI game right away",
+    "初学者课程": "Beginner course", "从棋子走法开始": "Start with how the pieces move",
+    "打 AI 练习": "Practice vs AI",
+    "默认简单档、不限时，点一下直接开局；想调难度和时限再进自定义。": "Easy level, no clock — one tap to start. Open custom setup to change difficulty or time.",
+    "自定义对局 · 当前 ": "Custom game · now ",
+"登录后和真人对弈、加好友、打排行榜。": "Sign in to play real people, add friends and climb the leaderboard.",
+"会员天数": "Member days",
     "无障碍": "Accessibility", "无障碍服务": "Accessibility options",
     "键盘操作": "Keyboard control", "方向键移动焦点，回车选子落子，Esc 取消": "Arrow keys move focus, Enter selects and moves, Esc cancels",
     "读屏播报": "Screen reader announcements", "棋盘格子标签与走法、将军、结果播报": "Square labels plus move, check and result announcements",

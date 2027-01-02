@@ -1362,3 +1362,28 @@ html[data-a11y-contrast="on"] .sq.capture .ring { border-color: #ff00ff; border-
 html[data-a11y-contrast="on"] input, html[data-a11y-contrast="on"] select, html[data-a11y-contrast="on"] textarea {
   background: #000; color: #ffff00; border: 2px solid #ffff00;
 }
+
+/* v1.38 首页定位：免费开源初学者平台 */
+.home-position { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 16px;
+  color: #fff; box-shadow: var(--shadow-2);
+  background:
+    radial-gradient(640px 240px at 88% 0%, rgba(63,185,80,.32), transparent 60%),
+    repeating-conic-gradient(rgba(255,255,255,.045) 0% 25%, transparent 0% 50%) 0 0 / 56px 56px,
+    linear-gradient(120deg, #0d1117, #123524 62%, #14532d); }
+.home-position .home-banner-knight { right: 26px; color: rgba(255,255,255,.16); }
+.home-position-txt { position: relative; z-index: 1; padding: 30px 28px 28px; max-width: 720px; }
+.home-position-kicker { font-size: 13px; font-weight: 700; letter-spacing: .08em; color: #7ee787; }
+.home-position-title { margin: 8px 0 10px; font-size: clamp(26px, 4.6vw, 40px); line-height: 1.2; font-weight: 800; }
+.home-position-sub { margin: 0; font-size: 15px; line-height: 1.65; color: rgba(255,255,255,.88); }
+.home-position-ctas { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.btn.home-cta-main { width: auto; padding: 13px 26px; font-size: 16px; }
+.btn.home-cta { padding: 13px 20px; font-size: 15px; font-weight: 700; color: #fff;
+  background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.35); border-radius: 11px; }
+.btn.home-cta:hover { background: rgba(255,255,255,.2); }
+.home-quick-note { margin: 0; font-size: 13px; line-height: 1.6; }
+@media (max-width: 640px) {
+  .home-position-txt { padding: 22px 18px 20px; }
+  .home-position-ctas .btn { flex: 1 1 100%; justify-content: center; }
+}
+html[data-a11y-contrast="on"] .home-position { background: #000; border: 2px solid #ffff00; color: #ffff00; }
+html[data-a11y-contrast="on"] .home-position-sub, html[data-a11y-contrast="on"] .home-position-kicker { color: #ffff00; }

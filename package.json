@@ -1,7 +1,7 @@
 {
   "name": "ykx-chess",
-  "version": "1.37.4",
-  "description": "Browser chess app, vibe-coded by a middle schooler: play vs AI with a self-trained NNUE evaluation, beginner course, puzzles, online games and cloud accounts.",
+  "version": "1.38.0",
+  "description": "Free, open-source chess platform for beginners: 20 lessons, 117 puzzles, easy AI. Vibe-coded by a middle schooler, MIT licensed.",
   "license": "MIT",
   "author": "y=kx",
   "homepage": "https://ykxchess.com/",
@@ -11,6 +11,9 @@
   },
   "keywords": [
     "chess",
+    "chess-for-beginners",
+    "learn-chess",
+    "open-source",
     "chess-engine",
     "browser-game",
     "javascript"
@@ -22,6 +25,6 @@
     "build": "node tools/build.mjs",
     "check": "node tools/check.mjs && node tools/build.mjs --check",
     "start": "node tools/serve.mjs",
-    "test": "node --test tests/engine.test.mjs tests/api.test.mjs tests/sqlite.test.mjs tests/puzzles.test.mjs tests/review.test.mjs tests/a11y.test.mjs tests/sw.test.mjs tests/sentinel.test.mjs tests/embed-lang.test.mjs"
+    "test": "node --test tests/engine.test.mjs tests/api.test.mjs tests/sqlite.test.mjs tests/puzzles.test.mjs tests/review.test.mjs tests/a11y.test.mjs tests/sw.test.mjs tests/sentinel.test.mjs tests/embed-lang.test.mjs tests/positioning.test.mjs"
   }
 }

@@ -6,7 +6,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-f0b429?style=for-the-badge" alt="MIT License"></a>
 </p>
 
-<p align="center"><strong>在浏览器里下棋、训练、复盘，和朋友一起变强。</strong><br>Play, train, review, and improve together in your browser.</p>
+<p align="center"><strong>免费开源的初学者国际象棋平台。</strong><br>Free, open-source chess for beginners — 20 lessons, 117 puzzles, an easy AI for your first game. No sign-up needed.</p>
 
 <p align="center"><a href="https://ykxchess.com"><img src="assets/promo-en.png" alt="ykxchess preview" width="900"></a></p>
 
@@ -16,7 +16,7 @@
 
 ### 关于
 
-ykxchess 是一个面向棋手和学习者的国际象棋网页应用。你可以和 AI 对弈、挑战每日谜题、训练残局、复盘棋局，也可以登录后和朋友在线对战。
+ykxchess 是一个免费、开源（MIT）的初学者国际象棋平台：20 节课程一步步学、117 道谜题练手感、简单 AI 陪你下第一盘，免注册打开浏览器就能玩。进阶后还有自训练 NNUE 引擎、残局训练、复盘，以及登录后的联机对战。
 
 这是一个由中学生 vibe-coded 的独立项目。它保持好奇、持续实验，也欢迎每一条认真、有建设性的反馈。
 
@@ -117,7 +117,7 @@ tools/                  构建、检查和本地开发工具
 
 ### About
 
-ykxchess is a browser-based chess app for playing, learning, and reviewing. Play against the AI, solve daily puzzles, practice endgames, review games, or sign in to play online with friends.
+ykxchess is a free, open-source (MIT) chess platform for beginners: learn step by step with a 20-lesson course, practice with 117 puzzles, and play your first game against an easy AI — no sign-up needed, right in your browser. When you are ready for more, there is a self-trained NNUE engine, endgame training, game review, and online play after sign-in.
 
 It is **vibe-coded by a middle schooler**. The project stays curious, experimental, and open to thoughtful feedback from the chess community.
 
